@@ -19,8 +19,9 @@ from backpack_editor.constants import (
     COLOR_CELL_BG, COLOR_CELL_HOVER,
     COLOR_COORD_TEXT, COORD_FONT_SIZE,
     COLOR_PREVIEW_OK, COLOR_PREVIEW_BAD, COLOR_ITEM_BORDER,
+    COLOR_SELECTION,
 )
-from backpack_editor.grid_model import GridModel, Cell
+from backpack_editor.grid_model import GridModel, Cell, PlacedItem
 from backpack_editor.item import Item
 
 
@@ -110,6 +111,9 @@ class GridRenderer:
 
     def clear(self) -> None:
         self.model.clear()
+
+    def rename_item(self, placed, new_name: str) -> None:
+        self.model.rename_item(placed, new_name)
 
     def to_dict(self) -> dict:
         return self.model.to_dict()
@@ -275,3 +279,19 @@ class GridRenderer:
                 lx = rect.x + (CELL_SIZE - label.get_width()) // 2
                 ly = rect.y + (CELL_SIZE - label.get_height()) // 2
                 surface.blit(label, (lx, ly))
+
+    def draw_selection(
+        self,
+        surface: pygame.Surface,
+        placed: PlacedItem,
+    ) -> None:
+        """
+        Draw a highlight border around every cell occupied by *placed*.
+
+        Used to indicate the currently selected item in the editor.
+        """
+        THICKNESS = 3
+        for r, c in placed.absolute_cells:
+            if 0 <= r < self.model.rows and 0 <= c < self.model.cols:
+                rect = self._cell_rects[r][c]
+                pygame.draw.rect(surface, COLOR_SELECTION, rect, THICKNESS)

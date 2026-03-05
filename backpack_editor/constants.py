@@ -34,11 +34,19 @@ COLOR_TITLE_TEXT = (220, 220, 220)
 COLOR_PREVIEW_OK = (80, 220, 80, 100)       # green tint  – can place
 COLOR_PREVIEW_BAD = (220, 60, 60, 100)      # red tint    – cannot place
 COLOR_ITEM_BORDER = (255, 255, 255)          # white outline on placed items
+COLOR_SELECTION = (255, 220, 50)             # yellow outline for selected item
 
 # --- Side panel ---
 PANEL_X = 640                   # left edge of the right-side panel
 PANEL_WIDTH = 280
 PANEL_ITEM_SIZE = 20            # px per cell when drawing thumbnails in panel
+
+# --- Property panel (below status bar) ---
+PROP_PANEL_X = GRID_ORIGIN_X
+PROP_PANEL_Y = GRID_ORIGIN_Y + GRID_ROWS * CELL_SIZE + 50
+PROP_PANEL_WIDTH = GRID_COLS * CELL_SIZE
+PROP_LABEL_WIDTH = 60           # width for "Name:" label column
+PROP_ROW_HEIGHT = 32
 
 # --- Font ---
 COORD_FONT_SIZE = 14

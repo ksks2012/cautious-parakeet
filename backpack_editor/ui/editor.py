@@ -22,8 +22,11 @@ from backpack_editor.constants import (
     COLOR_BG, COLOR_TITLE_TEXT, TITLE_FONT_SIZE,
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
     PANEL_X, PANEL_WIDTH, PANEL_ITEM_SIZE,
+    PROP_PANEL_X, PROP_PANEL_Y, PROP_PANEL_WIDTH,
+    PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
+from backpack_editor.grid_model import PlacedItem
 from backpack_editor.item import Item, SHAPE_FACTORIES
 from backpack_editor.save_load import save_grid, load_grid
 
@@ -55,6 +58,9 @@ class Editor:
         # --- Held item (the one following the cursor) ---
         self._held_item: Item | None = None
 
+        # --- Currently selected placed item (for property panel) ---
+        self._selected_placed: PlacedItem | None = None
+
         # --- Status label ---
         self._status_label = pygame_gui.elements.UILabel(
             relative_rect=pygame.Rect(
@@ -70,6 +76,9 @@ class Editor:
         # --- Build the item-palette buttons on the right panel ---
         self._shape_buttons: list[tuple[pygame_gui.elements.UIButton, str]] = []
         self._build_palette()
+
+        # --- Property panel (below status bar) ---
+        self._build_property_panel()
 
     # -----------------------------------------------------------------
     #  Palette (right panel)
@@ -108,6 +117,90 @@ class Editor:
         )
 
     # -----------------------------------------------------------------
+    #  Property panel (below status bar)
+    # -----------------------------------------------------------------
+
+    def _build_property_panel(self) -> None:
+        """Create the property inspector widgets (initially hidden)."""
+        x = PROP_PANEL_X
+        y = PROP_PANEL_Y
+        w = PROP_PANEL_WIDTH
+
+        # Section title
+        self._prop_title = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
+            text="Properties",
+            manager=self.ui_manager,
+        )
+        y += PROP_ROW_HEIGHT + 4
+
+        # "Name:" label + text entry
+        self._prop_name_label = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, PROP_LABEL_WIDTH, PROP_ROW_HEIGHT),
+            text="Name:",
+            manager=self.ui_manager,
+        )
+        entry_x = x + PROP_LABEL_WIDTH + 4
+        entry_w = w - PROP_LABEL_WIDTH - 4 - 80  # leave room for Apply button
+        self._prop_name_entry = pygame_gui.elements.UITextEntryLine(
+            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
+            manager=self.ui_manager,
+        )
+        # Apply button (to the right of the text entry)
+        btn_x = entry_x + entry_w + 4
+        self._btn_apply_name = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(btn_x, y, 72, PROP_ROW_HEIGHT),
+            text="Apply",
+            manager=self.ui_manager,
+        )
+
+        # Start with the panel hidden
+        self._set_property_panel_visible(False)
+
+    def _set_property_panel_visible(self, visible: bool) -> None:
+        """Show or hide every widget in the property panel."""
+        for widget in (
+            self._prop_title,
+            self._prop_name_label,
+            self._prop_name_entry,
+            self._btn_apply_name,
+        ):
+            if visible:
+                widget.show()
+            else:
+                widget.hide()
+
+    def _select_placed_item(self, placed: PlacedItem | None) -> None:
+        """
+        Select a placed item for inspection, or deselect (None).
+
+        When an item is selected the property panel becomes visible and
+        the name field is populated.
+        """
+        self._selected_placed = placed
+        if placed is not None:
+            self._prop_name_entry.set_text(placed.item.name)
+            self._set_property_panel_visible(True)
+        else:
+            self._set_property_panel_visible(False)
+
+    def _apply_rename(self) -> None:
+        """Read the name entry and apply it to the selected item."""
+        if self._selected_placed is None:
+            return
+        new_name = self._prop_name_entry.get_text().strip()
+        if not new_name:
+            self._status_label.set_text("Name must not be empty")
+            return
+        try:
+            self.grid.rename_item(self._selected_placed, new_name)
+            self._status_label.set_text(
+                f"Renamed to \"{new_name}\""
+            )
+        except ValueError as exc:
+            self._status_label.set_text(str(exc))
+
+    # -----------------------------------------------------------------
     #  Main loop
     # -----------------------------------------------------------------
 
@@ -141,6 +234,11 @@ class Editor:
             elif event.type == pygame_gui.UI_BUTTON_PRESSED:
                 self._on_ui_button(event)
 
+            # --- Text entry confirmed (Enter key) ---
+            elif event.type == pygame_gui.UI_TEXT_ENTRY_FINISHED:
+                if event.ui_element is self._prop_name_entry:
+                    self._apply_rename()
+
             # Let pygame_gui process every event as well
             self.ui_manager.process_events(event)
 
@@ -148,6 +246,10 @@ class Editor:
 
     def _on_key_down(self, event: pygame.event.Event) -> None:
         """Handle keyboard shortcuts."""
+        # Ignore keyboard shortcuts while the name entry has focus
+        if self._prop_name_entry.is_focused:
+            return
+
         mods = pygame.key.get_mods()
         ctrl = mods & pygame.KMOD_CTRL
 
@@ -159,6 +261,7 @@ class Editor:
             self._held_item.rotate_cw()
         elif event.key == pygame.K_ESCAPE:
             self._held_item = None
+            self._select_placed_item(None)
 
     def _on_mouse_down(self, event: pygame.event.Event) -> None:
         """Handle mouse clicks on the grid area."""
@@ -166,8 +269,13 @@ class Editor:
         if cell is None:
             return
 
-        if event.button == 1:  # left click – place
-            self._try_place(cell.row, cell.col)
+        if event.button == 1:  # left click
+            if self._held_item is not None:
+                self._try_place(cell.row, cell.col)
+            else:
+                # Select the placed item under the cursor (or deselect)
+                placed = self.grid.item_at(cell.row, cell.col)
+                self._select_placed_item(placed)
         elif event.button == 3:  # right click – remove
             self._try_remove(cell.row, cell.col)
 
@@ -178,7 +286,13 @@ class Editor:
             if event.ui_element is btn:
                 factory = SHAPE_FACTORIES[name]
                 self._held_item = factory()
+                self._select_placed_item(None)  # deselect on new pick-up
                 return
+
+        # Property panel – Apply rename
+        if event.ui_element is self._btn_apply_name:
+            self._apply_rename()
+            return
 
         # File operation buttons
         if event.ui_element is self._btn_save:
@@ -188,6 +302,7 @@ class Editor:
         elif event.ui_element is self._btn_clear:
             self.grid.clear()
             self._held_item = None
+            self._select_placed_item(None)
             self._status_label.set_text("Grid cleared")
 
     # -----------------------------------------------------------------
@@ -216,6 +331,9 @@ class Editor:
         """Remove whatever item occupies *(row, col)*."""
         placed = self.grid.item_at(row, col)
         if placed is not None:
+            # Deselect if the removed item was the selected one
+            if placed is self._selected_placed:
+                self._select_placed_item(None)
             self.grid.remove_item(placed)
 
     # -----------------------------------------------------------------
@@ -235,6 +353,7 @@ class Editor:
         try:
             load_grid(self.grid.model, _DEFAULT_SAVE)
             self._held_item = None
+            self._select_placed_item(None)
             self._status_label.set_text(f"Loaded from {_DEFAULT_SAVE}")
         except FileNotFoundError:
             self._status_label.set_text(f"No save file found ({_DEFAULT_SAVE})")
@@ -264,13 +383,21 @@ class Editor:
                     f"Holding {self._held_item.name} "
                     f"rot={self._held_item.rotation}\u00b0  \u2013  move to grid"
                 )
+        elif self._selected_placed is not None:
+            sel = self._selected_placed
+            self._status_label.set_text(
+                f"Selected: {sel.item.name}  "
+                f"rot={sel.item.rotation}\u00b0  "
+                f"anchor=({sel.anchor_row},{sel.anchor_col})  "
+                f"[RClick] remove  [Esc] deselect"
+            )
         elif cell is not None:
             placed = self.grid.item_at(cell.row, cell.col)
             if placed is not None:
                 self._status_label.set_text(
                     f"Cell ({cell.row},{cell.col})  |  "
                     f"Item: {placed.item.name}  rot={placed.item.rotation}\u00b0  "
-                    f"[RClick] remove"
+                    f"[LClick] select  [RClick] remove"
                 )
             else:
                 self._status_label.set_text(
@@ -306,6 +433,10 @@ class Editor:
 
         # Grid (with optional preview overlay)
         self.grid.draw(self.screen, mouse_pos, preview_item, preview_anchor)
+
+        # Selection highlight (yellow border around the selected item)
+        if self._selected_placed is not None:
+            self.grid.draw_selection(self.screen, self._selected_placed)
 
         # Right-panel header
         panel_title = self._title_font.render("Shapes", True, COLOR_TITLE_TEXT)

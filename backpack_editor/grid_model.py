@@ -140,6 +140,17 @@ class GridModel:
         self._occupied.clear()
         self._placed_items.clear()
 
+    def rename_item(self, placed: PlacedItem, new_name: str) -> None:
+        """
+        Rename a placed item.
+
+        Raises ``ValueError`` if *new_name* is empty or blank.
+        """
+        stripped = new_name.strip()
+        if not stripped:
+            raise ValueError("Item name must not be empty")
+        placed.item.name = stripped
+
     # --- serialisation ---------------------------------------------------
 
     def to_dict(self) -> dict:
