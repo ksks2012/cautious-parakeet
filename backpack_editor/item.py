@@ -123,6 +123,40 @@ class Item:
         return sorted((r - min_r, c - min_c) for r, c in offsets)
 
     # -----------------------------------------------------------------
+    #  Serialisation
+    # -----------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        """
+        Serialise the item to a JSON-friendly dict.
+
+        The dict stores the *base* (unrotated) offsets and the current
+        rotation index so the exact state can be restored.
+        """
+        return {
+            "name": self.name,
+            "color": list(self.color),
+            "base_offsets": [list(o) for o in self._base_offsets],
+            "rotation": self._rotation,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Item":
+        """
+        Reconstruct an Item from a dict produced by ``to_dict()``.
+        """
+        item = cls(
+            name=data["name"],
+            offsets=[tuple(o) for o in data["base_offsets"]],
+            color=tuple(data["color"]),
+        )
+        # Apply stored rotation
+        rot = data.get("rotation", 0)
+        for _ in range(rot):
+            item.rotate_cw()
+        return item
+
+    # -----------------------------------------------------------------
     #  Utility
     # -----------------------------------------------------------------
 

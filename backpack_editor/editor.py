@@ -25,6 +25,10 @@ from backpack_editor.constants import (
 )
 from backpack_editor.grid import Grid
 from backpack_editor.item import Item, SHAPE_FACTORIES
+from backpack_editor.save_load import save_grid, load_grid
+
+# Default save file path (relative to cwd)
+_DEFAULT_SAVE = "backpack_save.json"
 
 
 class Editor:
@@ -81,6 +85,26 @@ class Editor:
             self._shape_buttons.append((btn, name))
             y += 44
 
+        # --- File operation buttons (below the shape palette) ---
+        y += 20  # spacer
+        self._btn_save = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
+            text="Save  (Ctrl+S)",
+            manager=self.ui_manager,
+        )
+        y += 44
+        self._btn_load = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
+            text="Load  (Ctrl+O)",
+            manager=self.ui_manager,
+        )
+        y += 44
+        self._btn_clear = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
+            text="Clear All",
+            manager=self.ui_manager,
+        )
+
     # -----------------------------------------------------------------
     #  Main loop
     # -----------------------------------------------------------------
@@ -122,7 +146,14 @@ class Editor:
 
     def _on_key_down(self, event: pygame.event.Event) -> None:
         """Handle keyboard shortcuts."""
-        if event.key == pygame.K_r and self._held_item is not None:
+        mods = pygame.key.get_mods()
+        ctrl = mods & pygame.KMOD_CTRL
+
+        if ctrl and event.key == pygame.K_s:
+            self._do_save()
+        elif ctrl and event.key == pygame.K_o:
+            self._do_load()
+        elif event.key == pygame.K_r and self._held_item is not None:
             self._held_item.rotate_cw()
         elif event.key == pygame.K_ESCAPE:
             self._held_item = None
@@ -139,12 +170,23 @@ class Editor:
             self._try_remove(cell.row, cell.col)
 
     def _on_ui_button(self, event: pygame.event.Event) -> None:
-        """Handle palette button clicks."""
+        """Handle palette and file-operation button clicks."""
+        # Shape palette buttons
         for btn, name in self._shape_buttons:
             if event.ui_element is btn:
                 factory = SHAPE_FACTORIES[name]
                 self._held_item = factory()
-                break
+                return
+
+        # File operation buttons
+        if event.ui_element is self._btn_save:
+            self._do_save()
+        elif event.ui_element is self._btn_load:
+            self._do_load()
+        elif event.ui_element is self._btn_clear:
+            self.grid.clear()
+            self._held_item = None
+            self._status_label.set_text("Grid cleared")
 
     # -----------------------------------------------------------------
     #  Place / Remove
@@ -173,6 +215,29 @@ class Editor:
         placed = self.grid.item_at(row, col)
         if placed is not None:
             self.grid.remove_item(placed)
+
+    # -----------------------------------------------------------------
+    #  Save / Load
+    # -----------------------------------------------------------------
+
+    def _do_save(self) -> None:
+        """Save the current grid state to the default JSON file."""
+        try:
+            path = save_grid(self.grid, _DEFAULT_SAVE)
+            self._status_label.set_text(f"Saved to {path}")
+        except Exception as exc:  # noqa: BLE001
+            self._status_label.set_text(f"Save failed: {exc}")
+
+    def _do_load(self) -> None:
+        """Load grid state from the default JSON file."""
+        try:
+            load_grid(self.grid, _DEFAULT_SAVE)
+            self._held_item = None
+            self._status_label.set_text(f"Loaded from {_DEFAULT_SAVE}")
+        except FileNotFoundError:
+            self._status_label.set_text(f"No save file found ({_DEFAULT_SAVE})")
+        except Exception as exc:  # noqa: BLE001
+            self._status_label.set_text(f"Load failed: {exc}")
 
     # -----------------------------------------------------------------
     #  Logic update

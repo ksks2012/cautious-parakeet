@@ -173,6 +173,43 @@ class Grid:
         self._occupied.clear()
         self._placed_items.clear()
 
+    # --- serialisation ---------------------------------------------------
+
+    def to_dict(self) -> dict:
+        """
+        Serialise the full grid state (dimensions + placed items) to a
+        JSON-friendly dict.
+        """
+        items_data = []
+        for placed in self._placed_items:
+            items_data.append({
+                "item": placed.item.to_dict(),
+                "anchor_row": placed.anchor_row,
+                "anchor_col": placed.anchor_col,
+            })
+        return {
+            "rows": self.rows,
+            "cols": self.cols,
+            "placed_items": items_data,
+        }
+
+    def load_from_dict(self, data: dict) -> None:
+        """
+        Restore grid state from a dict produced by ``to_dict()``.
+
+        The grid dimensions (rows, cols) must match; placed items are
+        cleared and re-populated.
+        """
+        if data["rows"] != self.rows or data["cols"] != self.cols:
+            raise ValueError(
+                f"Grid size mismatch: file has {data['rows']}x{data['cols']}, "
+                f"but current grid is {self.rows}x{self.cols}"
+            )
+        self.clear()
+        for entry in data["placed_items"]:
+            item = Item.from_dict(entry["item"])
+            self.place_item(item, entry["anchor_row"], entry["anchor_col"])
+
     # --- drawing ---------------------------------------------------------
 
     def draw(
