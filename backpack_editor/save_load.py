@@ -34,13 +34,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from backpack_editor.grid import Grid
+from backpack_editor.grid_model import GridModel
 
 # Current save-file schema version
 SAVE_VERSION = 1
 
 
-def save_grid(grid: Grid, path: str | Path) -> Path:
+def save_grid(grid: GridModel, path: str | Path) -> Path:
     """
     Write the grid's state to a JSON file.
 
@@ -73,7 +73,7 @@ def save_grid(grid: Grid, path: str | Path) -> Path:
     return path
 
 
-def load_grid(grid: Grid, path: str | Path) -> None:
+def load_grid(grid: GridModel, path: str | Path) -> None:
     """
     Read a JSON file and restore the grid's state.
 
