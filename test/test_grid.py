@@ -19,9 +19,16 @@ from backpack_editor.item import (
 class TestCell(unittest.TestCase):
     """Tests for the Cell dataclass-like object."""
 
+    def setUp(self):
+        pygame.init()
+
+    def tearDown(self):
+        pygame.quit()
+
     def test_cell_rect_position(self):
-        """Cell rect should start at the correct pixel offset."""
-        cell = Cell(row=2, col=3)
+        """Cell rect (attached by GridRenderer) should start at the correct pixel offset."""
+        grid = Grid(rows=4, cols=5)
+        cell = grid.cells[2][3]
         expected_x = GRID_ORIGIN_X + 3 * CELL_SIZE
         expected_y = GRID_ORIGIN_Y + 2 * CELL_SIZE
         self.assertEqual(cell.rect.x, expected_x)
