@@ -2,6 +2,16 @@
 # -*- coding: utf-8 -*-
 """
 Main editor application – ties together the grid, UI, and game loop.
+
+Interaction
+-----------
+* **Right panel** – click a shape button to pick it up.
+* **Mouse move** – the picked shape follows the cursor as a preview,
+  snapped to the nearest grid cell.  Green = valid, red = collision.
+* **R key** – rotate the held item 90° CW.
+* **Left click on grid** – place the item (if valid).
+* **Right click on grid** – remove the item under the cursor.
+* **Escape** – cancel (drop) the currently held item.
 """
 
 import pygame
@@ -11,11 +21,10 @@ from backpack_editor.constants import (
     WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE, FPS,
     COLOR_BG, COLOR_TITLE_TEXT, TITLE_FONT_SIZE,
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
+    PANEL_X, PANEL_WIDTH, PANEL_ITEM_SIZE,
 )
 from backpack_editor.grid import Grid
-from backpack_editor.item import (
-    create_l_shape, create_t_shape, create_square, create_bar,
-)
+from backpack_editor.item import Item, SHAPE_FACTORIES
 
 
 class Editor:
@@ -27,16 +36,20 @@ class Editor:
         pygame.display.set_caption(WINDOW_TITLE)
         self.clock = pygame.time.Clock()
 
-        # pygame_gui manager (theme can be customised later)
+        # pygame_gui manager
         self.ui_manager = pygame_gui.UIManager(
             (WINDOW_WIDTH, WINDOW_HEIGHT),
         )
 
         self.grid = Grid(GRID_ROWS, GRID_COLS)
         self._title_font = pygame.font.SysFont("monospace", TITLE_FONT_SIZE, bold=True)
+        self._panel_font = pygame.font.SysFont("monospace", 14)
         self.running = True
 
-        # Status label – shows the cell the cursor is hovering over
+        # --- Held item (the one following the cursor) ---
+        self._held_item: Item | None = None
+
+        # --- Status label ---
         self._status_label = pygame_gui.elements.UILabel(
             relative_rect=pygame.Rect(
                 GRID_ORIGIN_X,
@@ -44,35 +57,29 @@ class Editor:
                 GRID_COLS * CELL_SIZE,
                 28,
             ),
-            text="Hover over a cell to see its coordinates",
+            text="Pick a shape from the panel on the right",
             manager=self.ui_manager,
         )
 
-        # Place demo items so the user can see the shapes immediately
-        self._place_demo_items()
+        # --- Build the item-palette buttons on the right panel ---
+        self._shape_buttons: list[tuple[pygame_gui.elements.UIButton, str]] = []
+        self._build_palette()
 
     # -----------------------------------------------------------------
-    #  Demo placement
+    #  Palette (right panel)
     # -----------------------------------------------------------------
 
-    def _place_demo_items(self) -> None:
-        """Place one of each built-in shape as a visual demo."""
-        # L-Shape at (0, 0)
-        l_item = create_l_shape()
-        self.grid.place_item(l_item, 0, 0)
-
-        # T-Shape at (0, 3)
-        t_item = create_t_shape()
-        self.grid.place_item(t_item, 0, 3)
-
-        # Square at (3, 0)
-        sq_item = create_square()
-        self.grid.place_item(sq_item, 3, 0)
-
-        # Bar at (3, 3) – rotate once so it becomes horizontal
-        bar_item = create_bar()
-        bar_item.rotate_cw()
-        self.grid.place_item(bar_item, 3, 3)
+    def _build_palette(self) -> None:
+        """Create one button per built-in shape in the right-side panel."""
+        y = GRID_ORIGIN_Y
+        for name in SHAPE_FACTORIES:
+            btn = pygame_gui.elements.UIButton(
+                relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
+                text=name,
+                manager=self.ui_manager,
+            )
+            self._shape_buttons.append((btn, name))
+            y += 44
 
     # -----------------------------------------------------------------
     #  Main loop
@@ -96,32 +103,116 @@ class Editor:
             if event.type == pygame.QUIT:
                 self.running = False
 
-            # Let pygame_gui process the event first
+            # --- Keyboard ---
+            elif event.type == pygame.KEYDOWN:
+                self._on_key_down(event)
+
+            # --- Mouse ---
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                self._on_mouse_down(event)
+
+            # --- pygame_gui button presses ---
+            elif event.type == pygame_gui.UI_BUTTON_PRESSED:
+                self._on_ui_button(event)
+
+            # Let pygame_gui process every event as well
             self.ui_manager.process_events(event)
 
-        # Update the UI manager each frame
         self.ui_manager.update(dt)
+
+    def _on_key_down(self, event: pygame.event.Event) -> None:
+        """Handle keyboard shortcuts."""
+        if event.key == pygame.K_r and self._held_item is not None:
+            self._held_item.rotate_cw()
+        elif event.key == pygame.K_ESCAPE:
+            self._held_item = None
+
+    def _on_mouse_down(self, event: pygame.event.Event) -> None:
+        """Handle mouse clicks on the grid area."""
+        cell = self.grid.cell_at_pixel(*event.pos)
+        if cell is None:
+            return
+
+        if event.button == 1:  # left click – place
+            self._try_place(cell.row, cell.col)
+        elif event.button == 3:  # right click – remove
+            self._try_remove(cell.row, cell.col)
+
+    def _on_ui_button(self, event: pygame.event.Event) -> None:
+        """Handle palette button clicks."""
+        for btn, name in self._shape_buttons:
+            if event.ui_element is btn:
+                factory = SHAPE_FACTORIES[name]
+                self._held_item = factory()
+                break
+
+    # -----------------------------------------------------------------
+    #  Place / Remove
+    # -----------------------------------------------------------------
+
+    def _try_place(self, row: int, col: int) -> None:
+        """Attempt to place the held item at *(row, col)*."""
+        if self._held_item is None:
+            return
+        if self.grid.can_place(self._held_item, row, col):
+            self.grid.place_item(self._held_item, row, col)
+            # After placing, pick up a fresh copy of the same shape
+            # so the user can keep placing quickly.
+            factory = SHAPE_FACTORIES.get(self._held_item.name)
+            if factory is not None:
+                new_item = factory()
+                # Preserve current rotation
+                for _ in range(self._held_item._rotation):
+                    new_item.rotate_cw()
+                self._held_item = new_item
+            else:
+                self._held_item = None
+
+    def _try_remove(self, row: int, col: int) -> None:
+        """Remove whatever item occupies *(row, col)*."""
+        placed = self.grid.item_at(row, col)
+        if placed is not None:
+            self.grid.remove_item(placed)
 
     # -----------------------------------------------------------------
     #  Logic update
     # -----------------------------------------------------------------
 
-    def _update(self, dt: float) -> None:  # noqa: ARG002 – dt reserved for future use
+    def _update(self, dt: float) -> None:  # noqa: ARG002
         mouse_pos = pygame.mouse.get_pos()
         cell = self.grid.cell_at_pixel(*mouse_pos)
-        if cell is not None:
+
+        if self._held_item is not None:
+            if cell is not None:
+                can = self.grid.can_place(self._held_item, cell.row, cell.col)
+                ok_str = "OK" if can else "BLOCKED"
+                self._status_label.set_text(
+                    f"Placing {self._held_item.name} "
+                    f"rot={self._held_item.rotation}\u00b0  \u2192  "
+                    f"({cell.row},{cell.col}) [{ok_str}]   "
+                    f"[R] rotate  [LClick] place  [RClick] remove  [Esc] cancel"
+                )
+            else:
+                self._status_label.set_text(
+                    f"Holding {self._held_item.name} "
+                    f"rot={self._held_item.rotation}\u00b0  \u2013  move to grid"
+                )
+        elif cell is not None:
             placed = self.grid.item_at(cell.row, cell.col)
             if placed is not None:
                 self._status_label.set_text(
                     f"Cell ({cell.row},{cell.col})  |  "
-                    f"Item: {placed.item.name}  rot={placed.item.rotation}°"
+                    f"Item: {placed.item.name}  rot={placed.item.rotation}\u00b0  "
+                    f"[RClick] remove"
                 )
             else:
                 self._status_label.set_text(
                     f"Cell ({cell.row},{cell.col})  |  (empty)"
                 )
         else:
-            self._status_label.set_text("Hover over a cell to see its coordinates")
+            self._status_label.set_text(
+                "Pick a shape from the panel on the right"
+            )
 
     # -----------------------------------------------------------------
     #  Drawing
@@ -132,15 +223,45 @@ class Editor:
 
         # Title
         title_surf = self._title_font.render(
-            "Backpack Editor – Grid View", True, COLOR_TITLE_TEXT,
+            "Backpack Editor", True, COLOR_TITLE_TEXT,
         )
         self.screen.blit(title_surf, (GRID_ORIGIN_X, 20))
 
-        # Grid (with hover highlight)
+        # Compute preview anchor
         mouse_pos = pygame.mouse.get_pos()
-        self.grid.draw(self.screen, mouse_pos)
+        preview_item = None
+        preview_anchor = None
+        if self._held_item is not None:
+            cell = self.grid.cell_at_pixel(*mouse_pos)
+            if cell is not None:
+                preview_item = self._held_item
+                preview_anchor = (cell.row, cell.col)
 
-        # pygame_gui overlay
+        # Grid (with optional preview overlay)
+        self.grid.draw(self.screen, mouse_pos, preview_item, preview_anchor)
+
+        # Right-panel header
+        panel_title = self._title_font.render("Shapes", True, COLOR_TITLE_TEXT)
+        self.screen.blit(panel_title, (PANEL_X, 20))
+
+        # Draw small shape thumbnails next to each button
+        self._draw_palette_thumbnails()
+
+        # pygame_gui overlay (buttons, labels)
         self.ui_manager.draw_ui(self.screen)
 
         pygame.display.flip()
+
+    def _draw_palette_thumbnails(self) -> None:
+        """Draw a tiny preview of each shape next to its button."""
+        sz = PANEL_ITEM_SIZE
+        for btn, name in self._shape_buttons:
+            factory = SHAPE_FACTORIES[name]
+            item = factory()
+            # Position the thumbnail to the right of the button text area
+            base_x = btn.relative_rect.right - 80
+            base_y = btn.relative_rect.y + 4
+            for dr, dc in item.offsets:
+                rect = pygame.Rect(base_x + dc * sz, base_y + dr * sz, sz, sz)
+                self.screen.fill(item.color, rect)
+                pygame.draw.rect(self.screen, (255, 255, 255), rect, 1)

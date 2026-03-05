@@ -30,6 +30,16 @@ COLOR_CELL_HOVER = (70, 70, 80)
 COLOR_COORD_TEXT = (180, 180, 180)
 COLOR_TITLE_TEXT = (220, 220, 220)
 
+# --- Preview overlay colours (R, G, B, A) ---
+COLOR_PREVIEW_OK = (80, 220, 80, 100)       # green tint  – can place
+COLOR_PREVIEW_BAD = (220, 60, 60, 100)      # red tint    – cannot place
+COLOR_ITEM_BORDER = (255, 255, 255)          # white outline on placed items
+
+# --- Side panel ---
+PANEL_X = 640                   # left edge of the right-side panel
+PANEL_WIDTH = 280
+PANEL_ITEM_SIZE = 20            # px per cell when drawing thumbnails in panel
+
 # --- Font ---
 COORD_FONT_SIZE = 14
 TITLE_FONT_SIZE = 20

@@ -18,6 +18,7 @@ from backpack_editor.constants import (
     COLOR_GRID_LINE, COLOR_GRID_BORDER,
     COLOR_CELL_BG, COLOR_CELL_HOVER,
     COLOR_COORD_TEXT, COORD_FONT_SIZE,
+    COLOR_PREVIEW_OK, COLOR_PREVIEW_BAD, COLOR_ITEM_BORDER,
 )
 from backpack_editor.item import Item
 
@@ -174,11 +175,28 @@ class Grid:
 
     # --- drawing ---------------------------------------------------------
 
-    def draw(self, surface: pygame.Surface, mouse_pos: tuple[int, int]) -> None:
-        """Draw the full grid with coordinate labels and hover highlight."""
+    def draw(
+        self,
+        surface: pygame.Surface,
+        mouse_pos: tuple[int, int],
+        preview_item: Item | None = None,
+        preview_anchor: tuple[int, int] | None = None,
+    ) -> None:
+        """
+        Draw the full grid.
+
+        Parameters
+        ----------
+        surface : pygame.Surface
+        mouse_pos : pixel position of the mouse cursor
+        preview_item : the item currently held by the cursor (or None)
+        preview_anchor : (row, col) anchor for the preview (or None)
+        """
         hover_cell = self.cell_at_pixel(*mouse_pos)
         self._draw_cells(surface, hover_cell)
         self._draw_items(surface)
+        if preview_item is not None and preview_anchor is not None:
+            self._draw_preview(surface, preview_item, preview_anchor)
         self._draw_grid_lines(surface)
         self._draw_border(surface)
         self._draw_coordinates(surface)
@@ -199,6 +217,33 @@ class Grid:
                 cell = self.cells[r][c]
                 item_rect = cell.rect.inflate(-INSET * 2, -INSET * 2)
                 surface.fill(color, item_rect)
+                # Thin white border for each block
+                pygame.draw.rect(surface, COLOR_ITEM_BORDER, item_rect, 1)
+
+    def _draw_preview(
+        self,
+        surface: pygame.Surface,
+        item: Item,
+        anchor: tuple[int, int],
+    ) -> None:
+        """
+        Draw a semi-transparent preview overlay for *item* at *anchor*.
+
+        Green tint if the placement is valid, red if it would collide
+        or go out of bounds.
+        """
+        can = self.can_place(item, anchor[0], anchor[1])
+        overlay_color = COLOR_PREVIEW_OK if can else COLOR_PREVIEW_BAD
+
+        # We need a per-cell alpha surface
+        cell_surf = pygame.Surface((CELL_SIZE, CELL_SIZE), pygame.SRCALPHA)
+        cell_surf.fill(overlay_color)
+
+        for dr, dc in item.offsets:
+            r, c = anchor[0] + dr, anchor[1] + dc
+            if 0 <= r < self.rows and 0 <= c < self.cols:
+                dest = self.cells[r][c].rect.topleft
+                surface.blit(cell_surf, dest)
 
     def _draw_grid_lines(self, surface: pygame.Surface) -> None:
         """Draw inner grid lines (horizontal + vertical)."""
