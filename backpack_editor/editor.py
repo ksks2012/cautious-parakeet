@@ -13,6 +13,9 @@ from backpack_editor.constants import (
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
 )
 from backpack_editor.grid import Grid
+from backpack_editor.item import (
+    create_l_shape, create_t_shape, create_square, create_bar,
+)
 
 
 class Editor:
@@ -44,6 +47,32 @@ class Editor:
             text="Hover over a cell to see its coordinates",
             manager=self.ui_manager,
         )
+
+        # Place demo items so the user can see the shapes immediately
+        self._place_demo_items()
+
+    # -----------------------------------------------------------------
+    #  Demo placement
+    # -----------------------------------------------------------------
+
+    def _place_demo_items(self) -> None:
+        """Place one of each built-in shape as a visual demo."""
+        # L-Shape at (0, 0)
+        l_item = create_l_shape()
+        self.grid.place_item(l_item, 0, 0)
+
+        # T-Shape at (0, 3)
+        t_item = create_t_shape()
+        self.grid.place_item(t_item, 0, 3)
+
+        # Square at (3, 0)
+        sq_item = create_square()
+        self.grid.place_item(sq_item, 3, 0)
+
+        # Bar at (3, 3) – rotate once so it becomes horizontal
+        bar_item = create_bar()
+        bar_item.rotate_cw()
+        self.grid.place_item(bar_item, 3, 3)
 
     # -----------------------------------------------------------------
     #  Main loop
@@ -81,10 +110,16 @@ class Editor:
         mouse_pos = pygame.mouse.get_pos()
         cell = self.grid.cell_at_pixel(*mouse_pos)
         if cell is not None:
-            self._status_label.set_text(
-                f"Cell  row={cell.row}  col={cell.col}  |  "
-                f"pixel=({cell.rect.x}, {cell.rect.y})"
-            )
+            placed = self.grid.item_at(cell.row, cell.col)
+            if placed is not None:
+                self._status_label.set_text(
+                    f"Cell ({cell.row},{cell.col})  |  "
+                    f"Item: {placed.item.name}  rot={placed.item.rotation}°"
+                )
+            else:
+                self._status_label.set_text(
+                    f"Cell ({cell.row},{cell.col})  |  (empty)"
+                )
         else:
             self._status_label.set_text("Hover over a cell to see its coordinates")
 

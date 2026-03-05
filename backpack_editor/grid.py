@@ -7,6 +7,8 @@ The grid is a 2-D array of cells.  Each cell knows its own
 row / column index and the pixel rectangle it occupies on screen.
 """
 
+from __future__ import annotations
+
 import pygame
 
 from backpack_editor.constants import (
@@ -17,6 +19,7 @@ from backpack_editor.constants import (
     COLOR_CELL_BG, COLOR_CELL_HOVER,
     COLOR_COORD_TEXT, COORD_FONT_SIZE,
 )
+from backpack_editor.item import Item
 
 
 class Cell:
@@ -35,6 +38,40 @@ class Cell:
 
     def __repr__(self) -> str:
         return f"Cell(row={self.row}, col={self.col})"
+
+
+class PlacedItem:
+    """
+    Represents an item that has been placed on the grid.
+
+    Attributes
+    ----------
+    item : Item
+        The item definition (shape, colour, name …).
+    anchor_row : int
+        Grid row of the item's anchor (top-left of bounding box).
+    anchor_col : int
+        Grid column of the item's anchor.
+    """
+
+    def __init__(self, item: Item, anchor_row: int, anchor_col: int) -> None:
+        self.item = item
+        self.anchor_row = anchor_row
+        self.anchor_col = anchor_col
+
+    @property
+    def absolute_cells(self) -> list[tuple[int, int]]:
+        """Return the list of absolute (row, col) grid positions."""
+        return [
+            (self.anchor_row + dr, self.anchor_col + dc)
+            for dr, dc in self.item.offsets
+        ]
+
+    def __repr__(self) -> str:
+        return (
+            f"PlacedItem({self.item.name!r}, anchor=({self.anchor_row}, "
+            f"{self.anchor_col}), rot={self.item.rotation}°)"
+        )
 
 
 class Grid:
@@ -61,6 +98,12 @@ class Grid:
         )
         self._coord_font: pygame.font.Font | None = None
 
+        # --- Item placement tracking ---
+        # Maps (row, col) → PlacedItem for occupied cells
+        self._occupied: dict[tuple[int, int], PlacedItem] = {}
+        # All placed items (preserves insertion order)
+        self._placed_items: list[PlacedItem] = []
+
     # --- helpers ---------------------------------------------------------
 
     def _get_coord_font(self) -> pygame.font.Font:
@@ -77,12 +120,65 @@ class Grid:
                     return cell
         return None
 
+    # --- item placement --------------------------------------------------
+
+    @property
+    def placed_items(self) -> list[PlacedItem]:
+        """Read-only view of all items currently on the grid."""
+        return list(self._placed_items)
+
+    def can_place(self, item: Item, anchor_row: int, anchor_col: int) -> bool:
+        """
+        Return *True* if *item* can be placed at *(anchor_row, anchor_col)*
+        without going out of bounds or overlapping an existing item.
+        """
+        for dr, dc in item.offsets:
+            r, c = anchor_row + dr, anchor_col + dc
+            if r < 0 or r >= self.rows or c < 0 or c >= self.cols:
+                return False
+            if (r, c) in self._occupied:
+                return False
+        return True
+
+    def place_item(self, item: Item, anchor_row: int, anchor_col: int) -> PlacedItem:
+        """
+        Place *item* at *(anchor_row, anchor_col)*.
+
+        Raises ``ValueError`` if the placement is invalid.
+        Returns the ``PlacedItem`` wrapper.
+        """
+        if not self.can_place(item, anchor_row, anchor_col):
+            raise ValueError(
+                f"Cannot place {item.name!r} at ({anchor_row}, {anchor_col})"
+            )
+        placed = PlacedItem(item, anchor_row, anchor_col)
+        for r, c in placed.absolute_cells:
+            self._occupied[(r, c)] = placed
+        self._placed_items.append(placed)
+        return placed
+
+    def remove_item(self, placed: PlacedItem) -> None:
+        """Remove a previously placed item from the grid."""
+        for r, c in placed.absolute_cells:
+            self._occupied.pop((r, c), None)
+        self._placed_items.remove(placed)
+
+    def item_at(self, row: int, col: int) -> PlacedItem | None:
+        """Return the ``PlacedItem`` occupying *(row, col)*, or *None*."""
+        return self._occupied.get((row, col))
+
+    def clear(self) -> None:
+        """Remove every placed item."""
+        self._occupied.clear()
+        self._placed_items.clear()
+
     # --- drawing ---------------------------------------------------------
 
     def draw(self, surface: pygame.Surface, mouse_pos: tuple[int, int]) -> None:
         """Draw the full grid with coordinate labels and hover highlight."""
         hover_cell = self.cell_at_pixel(*mouse_pos)
         self._draw_cells(surface, hover_cell)
+        self._draw_items(surface)
         self._draw_grid_lines(surface)
         self._draw_border(surface)
         self._draw_coordinates(surface)
@@ -93,6 +189,16 @@ class Grid:
             for cell in row:
                 color = COLOR_CELL_HOVER if cell is hover_cell else COLOR_CELL_BG
                 surface.fill(color, cell.rect)
+
+    def _draw_items(self, surface: pygame.Surface) -> None:
+        """Draw coloured blocks for every placed item."""
+        INSET = 2  # px inset so adjacent items remain visually distinct
+        for placed in self._placed_items:
+            color = placed.item.color
+            for r, c in placed.absolute_cells:
+                cell = self.cells[r][c]
+                item_rect = cell.rect.inflate(-INSET * 2, -INSET * 2)
+                surface.fill(color, item_rect)
 
     def _draw_grid_lines(self, surface: pygame.Surface) -> None:
         """Draw inner grid lines (horizontal + vertical)."""
