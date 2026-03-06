@@ -48,6 +48,10 @@ PROP_PANEL_WIDTH = GRID_COLS * CELL_SIZE
 PROP_LABEL_WIDTH = 60           # width for "Name:" label column
 PROP_ROW_HEIGHT = 32
 
+# --- Component display in property panel ---
+COMP_LIST_Y_OFFSET = 40         # extra gap between name row and component list
+COMP_ROW_HEIGHT = 24            # px height for each component line
+
 # --- Font ---
 COORD_FONT_SIZE = 14
 TITLE_FONT_SIZE = 20

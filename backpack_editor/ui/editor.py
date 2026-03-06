@@ -24,6 +24,7 @@ from backpack_editor.constants import (
     PANEL_X, PANEL_WIDTH, PANEL_ITEM_SIZE,
     PROP_PANEL_X, PROP_PANEL_Y, PROP_PANEL_WIDTH,
     PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
+    COMP_LIST_Y_OFFSET, COMP_ROW_HEIGHT,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.grid_model import PlacedItem
@@ -153,6 +154,29 @@ class Editor:
             text="Apply",
             manager=self.ui_manager,
         )
+        y += PROP_ROW_HEIGHT + COMP_LIST_Y_OFFSET
+
+        # "Components:" section header
+        self._comp_header = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, w, COMP_ROW_HEIGHT),
+            text="Components:",
+            manager=self.ui_manager,
+        )
+        y += COMP_ROW_HEIGHT + 2
+
+        # Pre-allocate a pool of labels for component summaries.
+        # We create up to _MAX_COMP_LABELS slots; excess components are
+        # silently hidden (unlikely in practice).
+        self._MAX_COMP_LABELS = 6
+        self._comp_labels: list[pygame_gui.elements.UILabel] = []
+        for _ in range(self._MAX_COMP_LABELS):
+            lbl = pygame_gui.elements.UILabel(
+                relative_rect=pygame.Rect(x + 12, y, w - 12, COMP_ROW_HEIGHT),
+                text="",
+                manager=self.ui_manager,
+            )
+            self._comp_labels.append(lbl)
+            y += COMP_ROW_HEIGHT + 2
 
         # Start with the panel hidden
         self._set_property_panel_visible(False)
@@ -164,11 +188,20 @@ class Editor:
             self._prop_name_label,
             self._prop_name_entry,
             self._btn_apply_name,
+            self._comp_header,
         ):
             if visible:
                 widget.show()
             else:
                 widget.hide()
+
+        # Component labels – only show/hide the ones actually in use
+        for lbl in self._comp_labels:
+            if visible:
+                # Individual visibility is managed by _populate_comp_labels
+                pass
+            else:
+                lbl.hide()
 
     def _select_placed_item(self, placed: PlacedItem | None) -> None:
         """
@@ -181,8 +214,21 @@ class Editor:
         if placed is not None:
             self._prop_name_entry.set_text(placed.item.name)
             self._set_property_panel_visible(True)
+            self._populate_comp_labels(placed.item.components)
         else:
             self._set_property_panel_visible(False)
+
+    def _populate_comp_labels(
+        self, components: list,
+    ) -> None:
+        """Fill the component label pool with summary strings."""
+        for i, lbl in enumerate(self._comp_labels):
+            if i < len(components):
+                lbl.set_text(f"• {components[i].summary()}")
+                lbl.show()
+            else:
+                lbl.set_text("")
+                lbl.hide()
 
     def _apply_rename(self) -> None:
         """Read the name entry and apply it to the selected item."""

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Sequence
 
+from backpack_editor.component import Component, component_from_dict
+
 
 # Type alias: a cell offset is (row_offset, col_offset)
 Offset = tuple[int, int]
@@ -42,6 +44,7 @@ class Item:
         name: str,
         offsets: Sequence[Offset],
         color: tuple[int, int, int] = (100, 180, 255),
+        components: Sequence[Component] | None = None,
     ) -> None:
         self.name = name
         self.color = color
@@ -51,6 +54,9 @@ class Item:
         self._base_offsets: list[Offset] = sorted(set(offsets))
         if (0, 0) not in self._base_offsets:
             raise ValueError("offsets must contain the anchor (0, 0)")
+
+        # Component list – gameplay behaviour attached to this item
+        self.components: list[Component] = list(components or [])
 
         # Current rotation index: 0 → 0°, 1 → 90° CW, 2 → 180°, 3 → 270° CW
         self._rotation: int = 0
@@ -138,6 +144,7 @@ class Item:
             "color": list(self.color),
             "base_offsets": [list(o) for o in self._base_offsets],
             "rotation": self._rotation,
+            "components": [c.to_dict() for c in self.components],
         }
 
     @classmethod
@@ -145,10 +152,15 @@ class Item:
         """
         Reconstruct an Item from a dict produced by ``to_dict()``.
         """
+        # Deserialise components (backward-compatible: missing key → [])
+        comp_dicts = data.get("components", [])
+        components = [component_from_dict(cd) for cd in comp_dicts]
+
         item = cls(
             name=data["name"],
             offsets=[tuple(o) for o in data["base_offsets"]],
             color=tuple(data["color"]),
+            components=components,
         )
         # Apply stored rotation
         rot = data.get("rotation", 0)
@@ -175,6 +187,14 @@ class Item:
 #  Pre-defined shapes
 # =====================================================================
 
+from backpack_editor.component import (
+    DamageComponent,
+    HealComponent,
+    TriggerComponent,
+    BuffComponent,
+)
+
+
 def create_l_shape() -> Item:
     """
     L-shape (4 cells)::
@@ -187,6 +207,7 @@ def create_l_shape() -> Item:
         name="L-Shape",
         offsets=[(0, 0), (1, 0), (2, 0), (2, 1)],
         color=(230, 160, 50),   # orange
+        components=[DamageComponent(amount=3)],
     )
 
 
@@ -201,6 +222,9 @@ def create_t_shape() -> Item:
         name="T-Shape",
         offsets=[(0, 0), (0, 1), (0, 2), (1, 1)],
         color=(180, 80, 220),   # purple
+        components=[
+            TriggerComponent(event="on_adjacent", effect="double_damage"),
+        ],
     )
 
 
@@ -215,6 +239,7 @@ def create_square() -> Item:
         name="Square",
         offsets=[(0, 0), (0, 1), (1, 0), (1, 1)],
         color=(80, 200, 80),    # green
+        components=[HealComponent(amount=2)],
     )
 
 
@@ -231,6 +256,7 @@ def create_bar() -> Item:
         name="Bar",
         offsets=[(0, 0), (1, 0), (2, 0), (3, 0)],
         color=(60, 180, 230),   # cyan
+        components=[BuffComponent(stat="armor", value=5)],
     )
 
 
