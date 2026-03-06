@@ -6,7 +6,7 @@ Global constants for the backpack grid editor.
 
 # --- Window ---
 WINDOW_WIDTH = 960
-WINDOW_HEIGHT = 720
+WINDOW_HEIGHT = 920
 WINDOW_TITLE = "Backpack Editor"
 FPS = 60
 
@@ -46,14 +46,14 @@ PROP_PANEL_X = GRID_ORIGIN_X
 PROP_PANEL_Y = GRID_ORIGIN_Y + GRID_ROWS * CELL_SIZE + 50
 PROP_PANEL_WIDTH = GRID_COLS * CELL_SIZE
 PROP_LABEL_WIDTH = 60           # width for "Name:" label column
-PROP_ROW_HEIGHT = 32
+PROP_ROW_HEIGHT = 28
 
 # --- Component display in property panel ---
-COMP_LIST_Y_OFFSET = 40         # extra gap between name row and component list
-COMP_ROW_HEIGHT = 24            # px height for each component line
+COMP_LIST_Y_OFFSET = 12         # gap between tags row and component list
+COMP_ROW_HEIGHT = 22            # px height for each component line
 
 # --- Tag display in property panel ---
-TAG_ROW_HEIGHT = 24             # px height for the tags line
+TAG_ROW_HEIGHT = 22             # px height for the tags line
 
 # --- Font ---
 COORD_FONT_SIZE = 14
