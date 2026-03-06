@@ -205,7 +205,7 @@ class Item:
 
 
 # =====================================================================
-#  Pre-defined shapes
+#  Pre-defined shapes (legacy hard-coded factories for backward compat)
 # =====================================================================
 
 from backpack_editor.component import (
@@ -289,10 +289,36 @@ def create_bar() -> Item:
     )
 
 
-# Convenience: all built-in shape factories in one dict
-SHAPE_FACTORIES: dict[str, callable] = {
-    "L-Shape": create_l_shape,
-    "T-Shape": create_t_shape,
-    "Square":  create_square,
-    "Bar":     create_bar,
-}
+# =====================================================================
+#  SHAPE_FACTORIES — data-driven from YAML with hard-coded fallback
+# =====================================================================
+
+def _build_shape_factories() -> dict[str, callable]:
+    """
+    Build the shape factory dict.
+
+    Tries to load from YAML data files first.  If that fails (e.g.
+    data/ directory missing), falls back to the legacy hard-coded
+    factories above.
+    """
+    try:
+        from backpack_editor.item_loader import get_item_registry
+        registry = get_item_registry()
+        if registry:
+            return {
+                tmpl.name: tmpl.create
+                for tmpl in registry.values()
+            }
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Fallback: legacy hard-coded factories
+    return {
+        "L-Shape": create_l_shape,
+        "T-Shape": create_t_shape,
+        "Square":  create_square,
+        "Bar":     create_bar,
+    }
+
+
+SHAPE_FACTORIES: dict[str, callable] = _build_shape_factories()
