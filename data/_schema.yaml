@@ -1,0 +1,91 @@
+# ============================================================
+#  Item Definition Schema  (human-readable reference)
+# ============================================================
+#
+# Each .yaml file under data/items/ defines ONE item template.
+# The file name does NOT matter — the item id comes from the
+# `id` field inside the file.
+#
+# ────────────────────────────────────────────────────────────
+#  Required fields
+# ────────────────────────────────────────────────────────────
+#
+#  id: str
+#      Unique identifier used as the registry key and default
+#      display name.  Must be unique across all loaded files.
+#      Example: "iron_sword"
+#
+#  shape: list[ [row, col] ]
+#      Relative cell offsets.  Must include [0, 0] (the anchor).
+#      Example: [[0,0], [1,0], [2,0], [2,1]]   # L-shape
+#
+#  color: [R, G, B]
+#      RGB tuple (0–255) for rendering.
+#
+# ────────────────────────────────────────────────────────────
+#  Optional fields
+# ────────────────────────────────────────────────────────────
+#
+#  name: str                (default: id)
+#      Human-readable display name.  Shown in the editor UI.
+#
+#  description: str         (default: "")
+#      Flavour text or tooltip description.
+#
+#  tags: list[str]          (default: [])
+#      Lightweight labels for interaction matching.
+#      Example: [weapon, metal, sharp]
+#
+#  components: list[dict]   (default: [])
+#      Each entry maps to a registered Component class.
+#      The `type` key must match a ComponentRegistry type_id.
+#      All other keys are passed as constructor kwargs.
+#
+#      Optional `behavior` key:
+#        Names a function registered in the BehaviorRegistry.
+#        When present the function is bound to the component
+#        instance as `component.behavior` during item creation.
+#        Built-in behaviors: double_damage, heal_on_adjacent,
+#        amplify_buff.  Unknown names log a warning but do NOT
+#        cause a crash.
+#
+#      Example:
+#        - type: damage
+#          amount: 5
+#        - type: trigger
+#          event: on_adjacent
+#          effect: double_damage
+#          behavior: double_damage
+#          required_tags: [weapon]
+#        - type: heal
+#          amount: 3
+#        - type: buff
+#          stat: armor
+#          value: 2
+#
+#  evolution: dict           (default: null)
+#      Future-reserved.  Planned structure:
+#        evolution:
+#          requires: [item_id_a, item_id_b]
+#          result: item_id_upgraded
+#
+# ────────────────────────────────────────────────────────────
+#  Full example
+# ────────────────────────────────────────────────────────────
+#
+#  id: iron_sword
+#  name: Iron Sword
+#  description: "A sturdy blade forged from iron."
+#  shape:
+#    - [0, 0]
+#    - [1, 0]
+#    - [2, 0]
+#    - [2, 1]
+#  color: [230, 160, 50]
+#  tags: [weapon, metal]
+#  components:
+#    - type: damage
+#      amount: 3
+#  evolution:
+#    requires: [whetstone]
+#    result: steel_sword
