@@ -19,8 +19,11 @@ Design goals
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Callable
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================================
@@ -260,3 +263,105 @@ class BuffComponent(Component):
 
     def summary(self) -> str:
         return f"Buff {self.stat} +{self.value}"
+
+
+# =====================================================================
+#  Behavior Registry
+# =====================================================================
+
+class _BehaviorRegistry:
+    """
+    Maps behavior name strings to callable functions.
+
+    YAML files can reference a ``behavior`` field in their component
+    definitions.  After a component is constructed, the matching
+    behavior function is bound to it as ``component.behavior``.
+
+    Usage::
+
+        @behavior_registry.register("double_damage")
+        def double_damage(item, neighbors):
+            ...
+    """
+
+    def __init__(self) -> None:
+        self._map: dict[str, Callable] = {}
+
+    def register(self, name: str) -> Callable:
+        """
+        Decorator that registers a function under *name*::
+
+            @behavior_registry.register("heal_allies")
+            def heal_allies(item, neighbors):
+                ...
+        """
+        def decorator(fn: Callable) -> Callable:
+            if name in self._map:
+                raise ValueError(
+                    f"Duplicate behavior name {name!r}: "
+                    f"{self._map[name].__name__} vs {fn.__name__}"
+                )
+            self._map[name] = fn
+            return fn
+        return decorator
+
+    def get(self, name: str) -> Callable:
+        """Look up a behavior by *name*, raising ``KeyError`` on miss."""
+        return self._map[name]
+
+    def __contains__(self, name: str) -> bool:
+        return name in self._map
+
+    @property
+    def registered_names(self) -> list[str]:
+        """Return all known behavior names (sorted)."""
+        return sorted(self._map.keys())
+
+
+# Module-level singleton
+behavior_registry = _BehaviorRegistry()
+
+
+# =====================================================================
+#  Built-in behaviors
+# =====================================================================
+
+@behavior_registry.register("double_damage")
+def double_damage(item: Any, neighbors: list[Any]) -> None:
+    """Double the damage of all neighboring weapon items."""
+    for neighbor in neighbors:
+        for comp in getattr(neighbor, "components", []):
+            if isinstance(comp, DamageComponent):
+                comp.amount *= 2
+
+
+@behavior_registry.register("heal_on_adjacent")
+def heal_on_adjacent(item: Any, neighbors: list[Any]) -> None:
+    """Apply healing to the owner when adjacent to another item."""
+    pass  # placeholder – concrete logic depends on game loop
+
+
+@behavior_registry.register("amplify_buff")
+def amplify_buff(item: Any, neighbors: list[Any]) -> None:
+    """Increase buff values of neighboring items by 50%."""
+    for neighbor in neighbors:
+        for comp in getattr(neighbor, "components", []):
+            if isinstance(comp, BuffComponent):
+                comp.value = int(comp.value * 1.5)
+
+
+def bind_behavior(component: Component, behavior_name: str) -> None:
+    """
+    Look up *behavior_name* in the global behavior registry and
+    attach the function to *component* as ``component.behavior``.
+
+    If the name is not found, logs a warning but does NOT raise.
+    """
+    if behavior_name in behavior_registry:
+        component.behavior = behavior_registry.get(behavior_name)  # type: ignore[attr-defined]
+    else:
+        logger.warning(
+            "Unknown behavior %r for component %s – skipping",
+            behavior_name,
+            component,
+        )

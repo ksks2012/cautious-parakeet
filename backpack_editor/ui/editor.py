@@ -5,7 +5,8 @@ Main editor application – ties together the grid, UI, and game loop.
 
 Interaction
 -----------
-* **Right panel** – click a shape button to pick it up.
+* **Left panel** – click an item entry to pick it up.  Each entry shows
+  a colour preview of the shape plus the item name.
 * **Mouse move** – the picked shape follows the cursor as a preview,
   snapped to the nearest grid cell.  Green = valid, red = collision.
 * **R key** – rotate the held item 90° CW.
@@ -14,6 +15,10 @@ Interaction
 * **Escape** – cancel (drop) the currently held item.
 """
 
+from __future__ import annotations
+
+import logging
+
 import pygame
 import pygame_gui
 
@@ -21,7 +26,9 @@ from backpack_editor.constants import (
     WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE, FPS,
     COLOR_BG, COLOR_TITLE_TEXT, TITLE_FONT_SIZE,
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
-    PANEL_X, PANEL_WIDTH, PANEL_ITEM_SIZE,
+    ITEM_LIST_X, ITEM_LIST_Y, ITEM_LIST_WIDTH, ITEM_LIST_ROW_HEIGHT,
+    ITEM_PREVIEW_SIZE, ITEM_PREVIEW_X_OFFSET, ITEM_PREVIEW_Y_OFFSET,
+    PANEL_X, PANEL_WIDTH,
     PROP_PANEL_X, PROP_PANEL_Y, PROP_PANEL_WIDTH,
     PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
     COMP_LIST_Y_OFFSET, COMP_ROW_HEIGHT,
@@ -29,8 +36,14 @@ from backpack_editor.constants import (
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.grid_model import PlacedItem
-from backpack_editor.item import Item, SHAPE_FACTORIES
+from backpack_editor.item import Item
+from backpack_editor.item_loader import (
+    ItemTemplate,
+    reload_item_registry,
+)
 from backpack_editor.save_load import save_grid, load_grid
+
+logger = logging.getLogger(__name__)
 
 # Default save file path (relative to cwd)
 _DEFAULT_SAVE = "backpack_save.json"
@@ -59,9 +72,15 @@ class Editor:
 
         # --- Held item (the one following the cursor) ---
         self._held_item: Item | None = None
+        self._held_template_id: str | None = None
 
         # --- Currently selected placed item (for property panel) ---
         self._selected_placed: PlacedItem | None = None
+
+        # --- Load item templates from YAML (fault-tolerant) ---
+        self._item_templates: dict[str, ItemTemplate] = {}
+        self._load_errors: list[str] = []
+        self._load_all_items()
 
         # --- Status label ---
         self._status_label = pygame_gui.elements.UILabel(
@@ -71,35 +90,100 @@ class Editor:
                 GRID_COLS * CELL_SIZE,
                 28,
             ),
-            text="Pick a shape from the panel on the right",
+            text="Pick a shape from the item list on the left",
             manager=self.ui_manager,
         )
 
-        # --- Build the item-palette buttons on the right panel ---
-        self._shape_buttons: list[tuple[pygame_gui.elements.UIButton, str]] = []
-        self._build_palette()
+        # --- Build the item list on the left panel ---
+        self._item_buttons: list[tuple[pygame_gui.elements.UIButton, str]] = []
+        self._build_item_list()
+
+        # --- File operation buttons (right panel) ---
+        self._build_file_buttons()
 
         # --- Property panel (below status bar) ---
         self._build_property_panel()
 
+        # Show load errors in status bar (if any)
+        if self._load_errors:
+            self._status_label.set_text(
+                f"Loaded {len(self._item_templates)} items "
+                f"({len(self._load_errors)} errors - see console)"
+            )
+
     # -----------------------------------------------------------------
-    #  Palette (right panel)
+    #  Data loading
     # -----------------------------------------------------------------
 
-    def _build_palette(self) -> None:
-        """Create one button per built-in shape in the right-side panel."""
-        y = GRID_ORIGIN_Y
-        for name in SHAPE_FACTORIES:
+    def _load_all_items(self) -> None:
+        """
+        Load all YAML item definitions at startup.
+
+        Uses strict=False so invalid files produce warnings instead of
+        crashing the editor.  Errors are collected in _load_errors.
+        """
+        self._load_errors = []
+        try:
+            self._item_templates = reload_item_registry(strict=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to load item data: %s", exc)
+            self._load_errors.append(str(exc))
+            self._item_templates = {}
+
+    # -----------------------------------------------------------------
+    #  Left-side item list
+    # -----------------------------------------------------------------
+
+    def _build_item_list(self) -> None:
+        """
+        Create one button per loaded item template in the left panel.
+
+        Each button shows the item name; a colour shape preview is
+        drawn on top during _draw_item_list_previews().
+        """
+        y = ITEM_LIST_Y
+        for tmpl_id, tmpl in self._item_templates.items():
+            # Indent the button text to make room for the colour preview
+            display_text = f"      {tmpl.name}"
             btn = pygame_gui.elements.UIButton(
-                relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
-                text=name,
+                relative_rect=pygame.Rect(
+                    ITEM_LIST_X, y, ITEM_LIST_WIDTH, ITEM_LIST_ROW_HEIGHT - 4,
+                ),
+                text=display_text,
                 manager=self.ui_manager,
             )
-            self._shape_buttons.append((btn, name))
-            y += 44
+            self._item_buttons.append((btn, tmpl_id))
+            y += ITEM_LIST_ROW_HEIGHT
 
-        # --- File operation buttons (below the shape palette) ---
-        y += 20  # spacer
+    def _draw_item_list_previews(self) -> None:
+        """Draw small colour shape previews on each item list button."""
+        sz = ITEM_PREVIEW_SIZE
+        for btn, tmpl_id in self._item_buttons:
+            tmpl = self._item_templates.get(tmpl_id)
+            if tmpl is None:
+                continue
+
+            base_x = btn.relative_rect.x + ITEM_PREVIEW_X_OFFSET
+            base_y = btn.relative_rect.y + ITEM_PREVIEW_Y_OFFSET
+            color = tmpl.color
+
+            for dr, dc in tmpl.shape:
+                rect = pygame.Rect(
+                    base_x + dc * (sz + 1),
+                    base_y + dr * (sz + 1),
+                    sz, sz,
+                )
+                self.screen.fill(color, rect)
+                pygame.draw.rect(self.screen, (255, 255, 255), rect, 1)
+
+    # -----------------------------------------------------------------
+    #  Right panel (file operations)
+    # -----------------------------------------------------------------
+
+    def _build_file_buttons(self) -> None:
+        """Create Save / Load / Clear / Reload buttons on the right panel."""
+        y = GRID_ORIGIN_Y
+
         self._btn_save = pygame_gui.elements.UIButton(
             relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
             text="Save  (Ctrl+S)",
@@ -115,6 +199,12 @@ class Editor:
         self._btn_clear = pygame_gui.elements.UIButton(
             relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
             text="Clear All",
+            manager=self.ui_manager,
+        )
+        y += 44
+        self._btn_reload = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
+            text="Reload YAML",
             manager=self.ui_manager,
         )
 
@@ -182,8 +272,6 @@ class Editor:
         y += COMP_ROW_HEIGHT + 2
 
         # Pre-allocate a pool of labels for component summaries.
-        # We create up to _MAX_COMP_LABELS slots; excess components are
-        # silently hidden (unlikely in practice).
         self._MAX_COMP_LABELS = 6
         self._comp_labels: list[pygame_gui.elements.UILabel] = []
         for _ in range(self._MAX_COMP_LABELS):
@@ -214,25 +302,19 @@ class Editor:
             else:
                 widget.hide()
 
-        # Component labels – only show/hide the ones actually in use
         for lbl in self._comp_labels:
             if visible:
-                # Individual visibility is managed by _populate_comp_labels
-                pass
+                pass  # individual visibility managed by _populate_comp_labels
             else:
                 lbl.hide()
 
     def _select_placed_item(self, placed: PlacedItem | None) -> None:
         """
         Select a placed item for inspection, or deselect (None).
-
-        When an item is selected the property panel becomes visible and
-        the name field is populated.
         """
         self._selected_placed = placed
         if placed is not None:
             self._prop_name_entry.set_text(placed.item.name)
-            # Tags (read-only)
             if placed.item.tags:
                 self._tag_value.set_text(
                     ", ".join(sorted(placed.item.tags))
@@ -244,13 +326,11 @@ class Editor:
         else:
             self._set_property_panel_visible(False)
 
-    def _populate_comp_labels(
-        self, components: list,
-    ) -> None:
+    def _populate_comp_labels(self, components: list) -> None:
         """Fill the component label pool with summary strings."""
         for i, lbl in enumerate(self._comp_labels):
             if i < len(components):
-                lbl.set_text(f"• {components[i].summary()}")
+                lbl.set_text(f"\u2022 {components[i].summary()}")
                 lbl.show()
             else:
                 lbl.set_text("")
@@ -266,11 +346,38 @@ class Editor:
             return
         try:
             self.grid.rename_item(self._selected_placed, new_name)
-            self._status_label.set_text(
-                f"Renamed to \"{new_name}\""
-            )
+            self._status_label.set_text(f'Renamed to "{new_name}"')
         except ValueError as exc:
             self._status_label.set_text(str(exc))
+
+    # -----------------------------------------------------------------
+    #  Reload YAML at runtime
+    # -----------------------------------------------------------------
+
+    def _do_reload_yaml(self) -> None:
+        """Reload all YAML item definitions and rebuild the item list."""
+        self._load_all_items()
+
+        # Remove old item buttons
+        for btn, _ in self._item_buttons:
+            btn.kill()
+        self._item_buttons.clear()
+
+        # Rebuild the item list
+        self._build_item_list()
+
+        # Drop currently held item (template may have changed)
+        self._held_item = None
+        self._held_template_id = None
+
+        count = len(self._item_templates)
+        errs = len(self._load_errors)
+        if errs:
+            self._status_label.set_text(
+                f"Reloaded: {count} items, {errs} errors - see console"
+            )
+        else:
+            self._status_label.set_text(f"Reloaded {count} items from YAML")
 
     # -----------------------------------------------------------------
     #  Main loop
@@ -293,32 +400,22 @@ class Editor:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
-
-            # --- Keyboard ---
             elif event.type == pygame.KEYDOWN:
                 self._on_key_down(event)
-
-            # --- Mouse ---
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 self._on_mouse_down(event)
-
-            # --- pygame_gui button presses ---
             elif event.type == pygame_gui.UI_BUTTON_PRESSED:
                 self._on_ui_button(event)
-
-            # --- Text entry confirmed (Enter key) ---
             elif event.type == pygame_gui.UI_TEXT_ENTRY_FINISHED:
                 if event.ui_element is self._prop_name_entry:
                     self._apply_rename()
 
-            # Let pygame_gui process every event as well
             self.ui_manager.process_events(event)
 
         self.ui_manager.update(dt)
 
     def _on_key_down(self, event: pygame.event.Event) -> None:
         """Handle keyboard shortcuts."""
-        # Ignore keyboard shortcuts while the name entry has focus
         if self._prop_name_entry.is_focused:
             return
 
@@ -333,6 +430,7 @@ class Editor:
             self._held_item.rotate_cw()
         elif event.key == pygame.K_ESCAPE:
             self._held_item = None
+            self._held_template_id = None
             self._select_placed_item(None)
 
     def _on_mouse_down(self, event: pygame.event.Event) -> None:
@@ -345,20 +443,21 @@ class Editor:
             if self._held_item is not None:
                 self._try_place(cell.row, cell.col)
             else:
-                # Select the placed item under the cursor (or deselect)
                 placed = self.grid.item_at(cell.row, cell.col)
                 self._select_placed_item(placed)
         elif event.button == 3:  # right click – remove
             self._try_remove(cell.row, cell.col)
 
     def _on_ui_button(self, event: pygame.event.Event) -> None:
-        """Handle palette and file-operation button clicks."""
-        # Shape palette buttons
-        for btn, name in self._shape_buttons:
+        """Handle item list and file-operation button clicks."""
+        # Item list buttons
+        for btn, tmpl_id in self._item_buttons:
             if event.ui_element is btn:
-                factory = SHAPE_FACTORIES[name]
-                self._held_item = factory()
-                self._select_placed_item(None)  # deselect on new pick-up
+                tmpl = self._item_templates.get(tmpl_id)
+                if tmpl is not None:
+                    self._held_item = tmpl.create()
+                    self._held_template_id = tmpl_id
+                    self._select_placed_item(None)
                 return
 
         # Property panel – Apply rename
@@ -374,8 +473,11 @@ class Editor:
         elif event.ui_element is self._btn_clear:
             self.grid.clear()
             self._held_item = None
+            self._held_template_id = None
             self._select_placed_item(None)
             self._status_label.set_text("Grid cleared")
+        elif event.ui_element is self._btn_reload:
+            self._do_reload_yaml()
 
     # -----------------------------------------------------------------
     #  Place / Remove
@@ -387,23 +489,21 @@ class Editor:
             return
         if self.grid.can_place(self._held_item, row, col):
             self.grid.place_item(self._held_item, row, col)
-            # After placing, pick up a fresh copy of the same shape
-            # so the user can keep placing quickly.
-            factory = SHAPE_FACTORIES.get(self._held_item.name)
-            if factory is not None:
-                new_item = factory()
-                # Preserve current rotation
+            # After placing, pick up a fresh copy of the same template
+            tmpl = self._item_templates.get(self._held_template_id or "")
+            if tmpl is not None:
+                new_item = tmpl.create()
                 for _ in range(self._held_item._rotation):
                     new_item.rotate_cw()
                 self._held_item = new_item
             else:
                 self._held_item = None
+                self._held_template_id = None
 
     def _try_remove(self, row: int, col: int) -> None:
         """Remove whatever item occupies *(row, col)*."""
         placed = self.grid.item_at(row, col)
         if placed is not None:
-            # Deselect if the removed item was the selected one
             if placed is self._selected_placed:
                 self._select_placed_item(None)
             self.grid.remove_item(placed)
@@ -425,6 +525,7 @@ class Editor:
         try:
             load_grid(self.grid.model, _DEFAULT_SAVE)
             self._held_item = None
+            self._held_template_id = None
             self._select_placed_item(None)
             self._status_label.set_text(f"Loaded from {_DEFAULT_SAVE}")
         except FileNotFoundError:
@@ -477,7 +578,7 @@ class Editor:
                 )
         else:
             self._status_label.set_text(
-                "Pick a shape from the panel on the right"
+                "Pick a shape from the item list on the left"
             )
 
     # -----------------------------------------------------------------
@@ -492,6 +593,14 @@ class Editor:
             "Backpack Editor", True, COLOR_TITLE_TEXT,
         )
         self.screen.blit(title_surf, (GRID_ORIGIN_X, 20))
+
+        # Left panel header
+        items_title = self._title_font.render("Items", True, COLOR_TITLE_TEXT)
+        self.screen.blit(items_title, (ITEM_LIST_X, 20))
+
+        # Right panel header
+        ops_title = self._title_font.render("File Ops", True, COLOR_TITLE_TEXT)
+        self.screen.blit(ops_title, (PANEL_X, 20))
 
         # Compute preview anchor
         mouse_pos = pygame.mouse.get_pos()
@@ -510,28 +619,10 @@ class Editor:
         if self._selected_placed is not None:
             self.grid.draw_selection(self.screen, self._selected_placed)
 
-        # Right-panel header
-        panel_title = self._title_font.render("Shapes", True, COLOR_TITLE_TEXT)
-        self.screen.blit(panel_title, (PANEL_X, 20))
-
-        # Draw small shape thumbnails next to each button
-        self._draw_palette_thumbnails()
-
         # pygame_gui overlay (buttons, labels)
         self.ui_manager.draw_ui(self.screen)
 
-        pygame.display.flip()
+        # Draw colour shape previews ON TOP of the item list buttons
+        self._draw_item_list_previews()
 
-    def _draw_palette_thumbnails(self) -> None:
-        """Draw a tiny preview of each shape next to its button."""
-        sz = PANEL_ITEM_SIZE
-        for btn, name in self._shape_buttons:
-            factory = SHAPE_FACTORIES[name]
-            item = factory()
-            # Position the thumbnail to the right of the button text area
-            base_x = btn.relative_rect.right - 80
-            base_y = btn.relative_rect.y + 4
-            for dr, dc in item.offsets:
-                rect = pygame.Rect(base_x + dc * sz, base_y + dr * sz, sz, sz)
-                self.screen.fill(item.color, rect)
-                pygame.draw.rect(self.screen, (255, 255, 255), rect, 1)
+        pygame.display.flip()

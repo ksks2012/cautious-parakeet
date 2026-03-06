@@ -303,7 +303,7 @@ def _build_shape_factories() -> dict[str, callable]:
     """
     try:
         from backpack_editor.item_loader import get_item_registry
-        registry = get_item_registry()
+        registry = get_item_registry(strict=False)
         if registry:
             return {
                 tmpl.name: tmpl.create

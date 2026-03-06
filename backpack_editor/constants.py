@@ -5,7 +5,7 @@ Global constants for the backpack grid editor.
 """
 
 # --- Window ---
-WINDOW_WIDTH = 960
+WINDOW_WIDTH = 1100
 WINDOW_HEIGHT = 920
 WINDOW_TITLE = "Backpack Editor"
 FPS = 60
@@ -18,7 +18,7 @@ GRID_LINE_WIDTH = 1     # px for inner grid lines
 GRID_BORDER_WIDTH = 2   # px for outer border
 
 # --- Grid position (top-left corner of the grid area on screen) ---
-GRID_ORIGIN_X = 80
+GRID_ORIGIN_X = 230
 GRID_ORIGIN_Y = 80
 
 # --- Colours (R, G, B) ---
@@ -36,9 +36,18 @@ COLOR_PREVIEW_BAD = (220, 60, 60, 100)      # red tint    – cannot place
 COLOR_ITEM_BORDER = (255, 255, 255)          # white outline on placed items
 COLOR_SELECTION = (255, 220, 50)             # yellow outline for selected item
 
-# --- Side panel ---
-PANEL_X = 640                   # left edge of the right-side panel
-PANEL_WIDTH = 280
+# --- Left-side item list panel ---
+ITEM_LIST_X = 10                # left edge of the item list
+ITEM_LIST_Y = 80                # top of the item list area
+ITEM_LIST_WIDTH = 200           # width of the item list panel
+ITEM_LIST_ROW_HEIGHT = 44       # height per item entry
+ITEM_PREVIEW_SIZE = 8           # px per cell in the small shape preview
+ITEM_PREVIEW_X_OFFSET = 8      # px inset for the preview from the button left
+ITEM_PREVIEW_Y_OFFSET = 6      # px inset for the preview from the button top
+
+# --- Right-side panel (file ops + property panel) ---
+PANEL_X = GRID_ORIGIN_X + GRID_COLS * CELL_SIZE + 20
+PANEL_WIDTH = WINDOW_WIDTH - PANEL_X - 10
 PANEL_ITEM_SIZE = 20            # px per cell when drawing thumbnails in panel
 
 # --- Property panel (below status bar) ---

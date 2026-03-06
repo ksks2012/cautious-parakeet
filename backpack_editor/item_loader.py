@@ -21,14 +21,19 @@ Usage::
 from __future__ import annotations
 
 import importlib.resources
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
 import yaml
 
-from backpack_editor.component import Component, component_from_dict
+from backpack_editor.component import (
+    Component, component_from_dict, bind_behavior,
+)
 from backpack_editor.item import Item
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================================
@@ -56,9 +61,15 @@ class ItemTemplate:
 
     def create(self) -> Item:
         """Instantiate a fresh ``Item`` from this template."""
-        components: list[Component] = [
-            component_from_dict(cd) for cd in self.component_defs
-        ]
+        components: list[Component] = []
+        for cd in self.component_defs:
+            comp = component_from_dict(cd)
+            # If the YAML definition includes a "behavior" key, look up
+            # and bind the corresponding function from the behavior registry
+            behavior_name = cd.get("behavior")
+            if behavior_name:
+                bind_behavior(comp, behavior_name)
+            components.append(comp)
         return Item(
             name=self.name,
             offsets=list(self.shape),
@@ -172,6 +183,8 @@ def load_item_template(path: str | Path) -> ItemTemplate:
 
 def load_item_templates(
     directory: str | Path | None = None,
+    *,
+    strict: bool = True,
 ) -> dict[str, ItemTemplate]:
     """
     Load all ``.yaml`` / ``.yml`` item definitions from a directory.
@@ -181,6 +194,10 @@ def load_item_templates(
     directory : path-like, optional
         The folder to scan.  Defaults to ``data/items/`` relative to
         the project root (auto-detected via package resources).
+    strict : bool, default True
+        When *True*, any validation error raises immediately.
+        When *False*, invalid files are logged as warnings and
+        skipped — the editor can still start with partial data.
 
     Returns
     -------
@@ -190,13 +207,15 @@ def load_item_templates(
     Raises
     ------
     ItemDefinitionError
-        If any file fails validation or has a duplicate ``id``.
+        If any file fails validation or has a duplicate ``id``
+        (only when *strict=True*).
     """
     if directory is None:
         directory = _default_data_dir()
 
     directory = Path(directory)
     templates: dict[str, ItemTemplate] = {}
+    errors: list[str] = []
 
     yaml_files = sorted(
         p for p in directory.iterdir()
@@ -204,13 +223,36 @@ def load_item_templates(
     )
 
     for path in yaml_files:
-        tmpl = load_item_template(path)
+        try:
+            tmpl = load_item_template(path)
+        except (ItemDefinitionError, Exception) as exc:  # noqa: BLE001
+            msg = f"Failed to load {path.name}: {exc}"
+            if strict:
+                raise ItemDefinitionError(msg) from exc
+            logger.warning(msg)
+            errors.append(msg)
+            continue
+
         if tmpl.id in templates:
-            raise ItemDefinitionError(
+            msg = (
                 f"Duplicate item id {tmpl.id!r} "
-                f"(first in {templates[tmpl.id].id!r}, again in {path})"
+                f"(first in {templates[tmpl.id].name!r}, again in {path.name})"
             )
+            if strict:
+                raise ItemDefinitionError(msg)
+            logger.warning(msg)
+            errors.append(msg)
+            continue
+
         templates[tmpl.id] = tmpl
+
+    if errors:
+        logger.warning(
+            "Loaded %d item(s) with %d error(s) from %s",
+            len(templates), len(errors), directory,
+        )
+    else:
+        logger.info("Loaded %d item(s) from %s", len(templates), directory)
 
     return templates
 
@@ -243,7 +285,7 @@ def _default_data_dir() -> Path:
 _item_registry: dict[str, ItemTemplate] | None = None
 
 
-def get_item_registry() -> dict[str, ItemTemplate]:
+def get_item_registry(*, strict: bool = True) -> dict[str, ItemTemplate]:
     """
     Return the global item template registry.
 
@@ -252,16 +294,18 @@ def get_item_registry() -> dict[str, ItemTemplate]:
     """
     global _item_registry
     if _item_registry is None:
-        _item_registry = load_item_templates()
+        _item_registry = load_item_templates(strict=strict)
     return _item_registry
 
 
 def reload_item_registry(
     directory: str | Path | None = None,
+    *,
+    strict: bool = True,
 ) -> dict[str, ItemTemplate]:
     """Force-reload the item registry (useful after editing YAML)."""
     global _item_registry
-    _item_registry = load_item_templates(directory)
+    _item_registry = load_item_templates(directory, strict=strict)
     return _item_registry
 
 
