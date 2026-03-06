@@ -175,6 +175,9 @@ class TriggerComponent(Component):
     effect : str
         A short description or identifier of the effect applied
         when the trigger fires.
+    required_tags : set of str, optional
+        If non-empty, the trigger only fires when the *other* item
+        has **all** of these tags.  An empty set means "no restriction".
     """
 
     type_id = "trigger"
@@ -183,15 +186,28 @@ class TriggerComponent(Component):
         self,
         event: str = "on_adjacent",
         effect: str = "none",
+        required_tags: set[str] | None = None,
     ) -> None:
         self.event = event
         self.effect = effect
+        self.required_tags: set[str] = set(required_tags) if required_tags else set()
+
+    def matches(self, other_tags: set[str]) -> bool:
+        """
+        Return *True* if *other_tags* satisfy this trigger's requirement.
+
+        When ``required_tags`` is empty the trigger matches any item.
+        """
+        if not self.required_tags:
+            return True
+        return self.required_tags <= other_tags
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "type": self.type_id,
             "event": self.event,
             "effect": self.effect,
+            "required_tags": sorted(self.required_tags),
         }
 
     @classmethod
@@ -199,10 +215,14 @@ class TriggerComponent(Component):
         return cls(
             event=data.get("event", "on_adjacent"),
             effect=data.get("effect", "none"),
+            required_tags=set(data.get("required_tags", [])),
         )
 
     def summary(self) -> str:
-        return f"Trigger [{self.event}] → {self.effect}"
+        tag_str = ""
+        if self.required_tags:
+            tag_str = f" (needs {','.join(sorted(self.required_tags))})"
+        return f"Trigger [{self.event}] → {self.effect}{tag_str}"
 
 
 @component_registry.register

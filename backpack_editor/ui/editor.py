@@ -25,6 +25,7 @@ from backpack_editor.constants import (
     PROP_PANEL_X, PROP_PANEL_Y, PROP_PANEL_WIDTH,
     PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
     COMP_LIST_Y_OFFSET, COMP_ROW_HEIGHT,
+    TAG_ROW_HEIGHT,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.grid_model import PlacedItem
@@ -154,7 +155,23 @@ class Editor:
             text="Apply",
             manager=self.ui_manager,
         )
-        y += PROP_ROW_HEIGHT + COMP_LIST_Y_OFFSET
+        y += PROP_ROW_HEIGHT + 8
+
+        # "Tags:" label + read-only value
+        self._tag_label = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, PROP_LABEL_WIDTH, TAG_ROW_HEIGHT),
+            text="Tags:",
+            manager=self.ui_manager,
+        )
+        self._tag_value = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(
+                x + PROP_LABEL_WIDTH + 4, y,
+                w - PROP_LABEL_WIDTH - 4, TAG_ROW_HEIGHT,
+            ),
+            text="",
+            manager=self.ui_manager,
+        )
+        y += TAG_ROW_HEIGHT + COMP_LIST_Y_OFFSET - 8
 
         # "Components:" section header
         self._comp_header = pygame_gui.elements.UILabel(
@@ -188,6 +205,8 @@ class Editor:
             self._prop_name_label,
             self._prop_name_entry,
             self._btn_apply_name,
+            self._tag_label,
+            self._tag_value,
             self._comp_header,
         ):
             if visible:
@@ -213,6 +232,13 @@ class Editor:
         self._selected_placed = placed
         if placed is not None:
             self._prop_name_entry.set_text(placed.item.name)
+            # Tags (read-only)
+            if placed.item.tags:
+                self._tag_value.set_text(
+                    ", ".join(sorted(placed.item.tags))
+                )
+            else:
+                self._tag_value.set_text("(none)")
             self._set_property_panel_visible(True)
             self._populate_comp_labels(placed.item.components)
         else:

@@ -45,6 +45,7 @@ class Item:
         offsets: Sequence[Offset],
         color: tuple[int, int, int] = (100, 180, 255),
         components: Sequence[Component] | None = None,
+        tags: set[str] | Sequence[str] | None = None,
     ) -> None:
         self.name = name
         self.color = color
@@ -57,6 +58,9 @@ class Item:
 
         # Component list – gameplay behaviour attached to this item
         self.components: list[Component] = list(components or [])
+
+        # Tag set – lightweight labels for component-based interactions
+        self.tags: set[str] = set(tags) if tags else set()
 
         # Current rotation index: 0 → 0°, 1 → 90° CW, 2 → 180°, 3 → 270° CW
         self._rotation: int = 0
@@ -145,6 +149,7 @@ class Item:
             "base_offsets": [list(o) for o in self._base_offsets],
             "rotation": self._rotation,
             "components": [c.to_dict() for c in self.components],
+            "tags": sorted(self.tags),
         }
 
     @classmethod
@@ -156,11 +161,15 @@ class Item:
         comp_dicts = data.get("components", [])
         components = [component_from_dict(cd) for cd in comp_dicts]
 
+        # Deserialise tags (backward-compatible: missing key → empty set)
+        tags = set(data.get("tags", []))
+
         item = cls(
             name=data["name"],
             offsets=[tuple(o) for o in data["base_offsets"]],
             color=tuple(data["color"]),
             components=components,
+            tags=tags,
         )
         # Apply stored rotation
         rot = data.get("rotation", 0)
@@ -176,10 +185,22 @@ class Item:
         """Number of cells the item occupies."""
         return len(self._base_offsets)
 
+    def has_tag(self, tag: str) -> bool:
+        """Return *True* if this item carries the given tag."""
+        return tag in self.tags
+
+    def has_any_tag(self, tags: set[str] | Sequence[str]) -> bool:
+        """Return *True* if this item has at least one of *tags*."""
+        return bool(self.tags & set(tags))
+
+    def has_all_tags(self, tags: set[str] | Sequence[str]) -> bool:
+        """Return *True* if this item carries every tag in *tags*."""
+        return set(tags) <= self.tags
+
     def __repr__(self) -> str:
         return (
             f"Item(name={self.name!r}, rotation={self.rotation}°, "
-            f"offsets={self.offsets})"
+            f"offsets={self.offsets}, tags={sorted(self.tags)})"
         )
 
 
@@ -208,6 +229,7 @@ def create_l_shape() -> Item:
         offsets=[(0, 0), (1, 0), (2, 0), (2, 1)],
         color=(230, 160, 50),   # orange
         components=[DamageComponent(amount=3)],
+        tags={"weapon", "metal"},
     )
 
 
@@ -223,8 +245,13 @@ def create_t_shape() -> Item:
         offsets=[(0, 0), (0, 1), (0, 2), (1, 1)],
         color=(180, 80, 220),   # purple
         components=[
-            TriggerComponent(event="on_adjacent", effect="double_damage"),
+            TriggerComponent(
+                event="on_adjacent",
+                effect="double_damage",
+                required_tags={"weapon"},
+            ),
         ],
+        tags={"magic"},
     )
 
 
@@ -240,6 +267,7 @@ def create_square() -> Item:
         offsets=[(0, 0), (0, 1), (1, 0), (1, 1)],
         color=(80, 200, 80),    # green
         components=[HealComponent(amount=2)],
+        tags={"consumable", "organic"},
     )
 
 
@@ -257,6 +285,7 @@ def create_bar() -> Item:
         offsets=[(0, 0), (1, 0), (2, 0), (3, 0)],
         color=(60, 180, 230),   # cyan
         components=[BuffComponent(stat="armor", value=5)],
+        tags={"armor", "metal"},
     )
 
 

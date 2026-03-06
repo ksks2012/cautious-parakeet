@@ -52,6 +52,9 @@ PROP_ROW_HEIGHT = 32
 COMP_LIST_Y_OFFSET = 40         # extra gap between name row and component list
 COMP_ROW_HEIGHT = 24            # px height for each component line
 
+# --- Tag display in property panel ---
+TAG_ROW_HEIGHT = 24             # px height for the tags line
+
 # --- Font ---
 COORD_FONT_SIZE = 14
 TITLE_FONT_SIZE = 20
