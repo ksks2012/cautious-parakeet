@@ -40,6 +40,8 @@ from backpack_editor.item import Item
 from backpack_editor.item_loader import (
     ItemTemplate,
     reload_item_registry,
+    save_item_yaml,
+    item_yaml_path_for_id,
 )
 from backpack_editor.save_load import save_grid, load_grid
 
@@ -283,6 +285,14 @@ class Editor:
             self._comp_labels.append(lbl)
             y += COMP_ROW_HEIGHT + 2
 
+        # "Save YAML" button – writes the selected item back to its YAML file
+        y += 4
+        self._btn_save_yaml = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
+            text="Save Item YAML",
+            manager=self.ui_manager,
+        )
+
         # Start with the panel hidden
         self._set_property_panel_visible(False)
 
@@ -296,6 +306,7 @@ class Editor:
             self._tag_label,
             self._tag_value,
             self._comp_header,
+            self._btn_save_yaml,
         ):
             if visible:
                 widget.show()
@@ -349,6 +360,60 @@ class Editor:
             self._status_label.set_text(f'Renamed to "{new_name}"')
         except ValueError as exc:
             self._status_label.set_text(str(exc))
+
+    # -----------------------------------------------------------------
+    #  Save selected item to YAML
+    # -----------------------------------------------------------------
+
+    def _do_save_item_yaml(self) -> None:
+        """
+        Write the currently selected item back to its YAML file.
+
+        Determines the file path by looking up the item's template id
+        in the registry (tries to overwrite the original file).  If
+        the item has no known template id (e.g. it was placed from a
+        loaded JSON save), a new file is created based on the name.
+        """
+        if self._selected_placed is None:
+            return
+
+        item = self._selected_placed.item
+
+        # Try to find the template id for this item
+        tmpl_id = self._resolve_template_id(item)
+        try:
+            yaml_path = item_yaml_path_for_id(tmpl_id)
+            # Preserve description from existing template if available
+            description = ""
+            tmpl = self._item_templates.get(tmpl_id)
+            if tmpl is not None:
+                description = tmpl.description
+
+            saved_path = save_item_yaml(
+                item,
+                yaml_path,
+                item_id=tmpl_id,
+                description=description,
+            )
+            self._status_label.set_text(
+                f"Saved YAML: {saved_path.name}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to save item YAML: %s", exc)
+            self._status_label.set_text(f"YAML save failed: {exc}")
+
+    def _resolve_template_id(self, item: Item) -> str:
+        """
+        Find the template id that corresponds to *item*.
+
+        First checks if the item name matches any known template.
+        Falls back to a slug derived from the item name.
+        """
+        for tmpl_id, tmpl in self._item_templates.items():
+            if tmpl.name == item.name:
+                return tmpl_id
+        # Fallback: slugify the name
+        return item.name.lower().replace(" ", "_").replace("-", "_")
 
     # -----------------------------------------------------------------
     #  Reload YAML at runtime
@@ -463,6 +528,11 @@ class Editor:
         # Property panel – Apply rename
         if event.ui_element is self._btn_apply_name:
             self._apply_rename()
+            return
+
+        # Property panel – Save item YAML
+        if event.ui_element is self._btn_save_yaml:
+            self._do_save_item_yaml()
             return
 
         # File operation buttons

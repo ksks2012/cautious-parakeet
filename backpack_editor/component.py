@@ -101,6 +101,20 @@ class Component(ABC):
     def summary(self) -> str:
         """One-line description for the property panel."""
 
+    def to_yaml_dict(self) -> dict[str, Any]:
+        """
+        Serialise component state for YAML item definition files.
+
+        Returns the same dict as ``to_dict()``, but also includes
+        the ``behavior`` name (string only) if one was bound via
+        :func:`bind_behavior`.
+        """
+        d = self.to_dict()
+        behavior_fn = getattr(self, "behavior", None)
+        if behavior_fn is not None:
+            d["behavior"] = behavior_fn.__name__
+        return d
+
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} {self.summary()}>"
 

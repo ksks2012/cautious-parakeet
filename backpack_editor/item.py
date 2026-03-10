@@ -152,6 +152,37 @@ class Item:
             "tags": sorted(self.tags),
         }
 
+    def to_yaml_dict(self, item_id: str | None = None) -> dict:
+        """
+        Serialise the item to a YAML-schema-compatible dict.
+
+        This produces a dict suitable for writing back to a
+        ``data/items/*.yaml`` file.  Unlike :meth:`to_dict`, it uses
+        the YAML field names (``id``, ``shape``, ``color``, etc.) and
+        calls ``Component.to_yaml_dict()`` so that bound behavior
+        names are included.
+
+        Parameters
+        ----------
+        item_id : str, optional
+            The ``id`` field in the YAML file.  When *None*, a slug is
+            derived from the item name.
+        """
+        if item_id is None:
+            item_id = self.name.lower().replace(" ", "_").replace("-", "_")
+
+        d: dict = {
+            "id": item_id,
+            "name": self.name,
+            "shape": [list(o) for o in self._base_offsets],
+            "color": list(self.color),
+        }
+        if self.tags:
+            d["tags"] = sorted(self.tags)
+        if self.components:
+            d["components"] = [c.to_yaml_dict() for c in self.components]
+        return d
+
     @classmethod
     def from_dict(cls, data: dict) -> "Item":
         """

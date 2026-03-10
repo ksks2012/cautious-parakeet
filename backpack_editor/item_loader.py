@@ -181,6 +181,115 @@ def load_item_template(path: str | Path) -> ItemTemplate:
     return _validate_and_parse(data, source=str(path))
 
 
+# =====================================================================
+#  Saving functions (write-back to YAML)
+# =====================================================================
+
+def save_item_yaml(
+    item: Item,
+    path: str | Path,
+    *,
+    item_id: str | None = None,
+    description: str = "",
+) -> Path:
+    """
+    Save an ``Item`` to a YAML file using the standard schema.
+
+    Uses an atomic write strategy: data is first written to a
+    temporary file in the same directory, then renamed over the
+    target path.  This prevents a half-written file if the process
+    is interrupted.
+
+    Parameters
+    ----------
+    item : Item
+        The item to serialise.
+    path : path-like
+        Destination file path (will be created or overwritten).
+    item_id : str, optional
+        The ``id`` field.  Derived from the item name if not given.
+    description : str
+        Optional description / flavour text.
+
+    Returns
+    -------
+    Path
+        The absolute path of the written file.
+    """
+    import os
+    import tempfile
+
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    data = item.to_yaml_dict(item_id=item_id)
+    if description:
+        # Insert description right after name
+        ordered: dict = {}
+        for k, v in data.items():
+            ordered[k] = v
+            if k == "name":
+                ordered["description"] = description
+        data = ordered
+
+    yaml_str = yaml.dump(
+        data,
+        default_flow_style=None,
+        sort_keys=False,
+        allow_unicode=True,
+    )
+
+    # Atomic write: write to temp file in the same directory, then rename
+    fd, tmp_path = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=f".{path.stem}_",
+        suffix=".tmp",
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(yaml_str)
+        os.replace(tmp_path, str(path))
+    except BaseException:
+        # Clean up the temp file on any failure
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+    logger.info("Saved item %r to %s", data.get("id", "?"), path)
+    return path
+
+
+def item_yaml_path_for_id(item_id: str, directory: str | Path | None = None) -> Path:
+    """
+    Return the expected YAML file path for a given item id.
+
+    Looks in the default data directory (or *directory* if given).
+    If no existing file is found, returns ``<directory>/<item_id>.yaml``.
+    """
+    if directory is None:
+        directory = _default_data_dir()
+    directory = Path(directory)
+
+    # First check if there's an existing file that defines this id
+    for p in directory.iterdir():
+        if p.suffix.lower() not in (".yaml", ".yml"):
+            continue
+        if p.name.startswith("_"):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh)
+            if isinstance(data, dict) and str(data.get("id", "")) == item_id:
+                return p
+        except Exception:  # noqa: BLE001
+            continue
+
+    # No existing file found — return a new path
+    return directory / f"{item_id}.yaml"
+
+
 def load_item_templates(
     directory: str | Path | None = None,
     *,
