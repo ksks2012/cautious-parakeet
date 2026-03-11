@@ -573,7 +573,7 @@ class Editor:
     # -----------------------------------------------------------------
 
     def _new_item_blank(self) -> None:
-        """Create a new blank item and place it on the grid at (0,0)."""
+        """Create a new blank item, save its YAML, and place on the grid."""
         # Generate a unique name
         base = "New Item"
         existing = {t.name for t in self._item_templates.values()}
@@ -589,17 +589,32 @@ class Editor:
             color=(180, 180, 180),
         )
 
+        # Save YAML first so the item list can pick it up
+        tmpl_id = self._resolve_template_id(item)
+        try:
+            yaml_path = item_yaml_path_for_id(tmpl_id)
+            save_item_yaml(item, yaml_path, item_id=tmpl_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to save new item YAML: %s", exc)
+            self._show_error(f"Save failed: {exc}")
+            return
+
+        # Reload templates so the new item appears in the left-side list
+        self._do_reload_yaml()
+
         if self.grid.can_place(item, 0, 0):
             placed = self.grid.place_item(item, 0, 0)
             self._held_item = None
-            self._held_template_id = None
+            self._held_template_id = tmpl_id
             self._select_placed_item(placed)
-            self._show_success(f"Created blank item: {name}")
+            self._show_success(f"Created & saved: {name}")
         else:
-            self._show_error("Cannot place new item — grid (0,0) is occupied")
+            self._show_success(
+                f"Created & saved: {name} (grid full — pick from list)"
+            )
 
     def _new_item_copy(self) -> None:
-        """Create a copy of the currently selected item."""
+        """Create a copy of the selected item, save its YAML, and place it."""
         if self._selected_placed is None:
             self._show_error("Select an item first to copy it")
             return
@@ -628,6 +643,19 @@ class Editor:
             tags=set(src.tags),
         )
 
+        # Save YAML first so the item list can pick it up
+        tmpl_id = self._resolve_template_id(item)
+        try:
+            yaml_path = item_yaml_path_for_id(tmpl_id)
+            save_item_yaml(item, yaml_path, item_id=tmpl_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to save copied item YAML: %s", exc)
+            self._show_error(f"Save failed: {exc}")
+            return
+
+        # Reload templates so the new item appears in the left-side list
+        self._do_reload_yaml()
+
         # Try to place near the original
         anchor_r = self._selected_placed.anchor_row
         anchor_c = self._selected_placed.anchor_col
@@ -645,11 +673,13 @@ class Editor:
 
         if placed:
             self._held_item = None
-            self._held_template_id = None
+            self._held_template_id = tmpl_id
             self._select_placed_item(placed)
-            self._show_success(f"Copied to: {name}")
+            self._show_success(f"Copied & saved: {name}")
         else:
-            self._show_error("No room to place the copy on the grid")
+            self._show_success(
+                f"Copied & saved: {name} (grid full — pick from list)"
+            )
 
     def _delete_selected_item(self) -> None:
         """
