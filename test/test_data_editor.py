@@ -359,6 +359,44 @@ class TestNewItemBlank:
         result = validate_item(item)
         assert result.ok
 
+    def test_blank_item_auto_save(self, tmp_path: Path):
+        """Creating a blank item should auto-save a valid YAML file."""
+        item = Item(name="New Item", offsets=[(0, 0)], color=(180, 180, 180))
+        tmpl_id = "new_item"
+        out = tmp_path / f"{tmpl_id}.yaml"
+        save_item_yaml(item, out, item_id=tmpl_id)
+
+        assert out.exists()
+        tmpl = load_item_template(out)
+        assert tmpl.name == "New Item"
+        assert tmpl.shape == [(0, 0)]
+        assert tmpl.color == (180, 180, 180)
+
+    def test_blank_item_auto_save_unique_name(self, tmp_path: Path):
+        """Multiple blank items get unique names and distinct YAML files."""
+        existing = set()
+        for i in range(3):
+            base = "New Item"
+            name = base
+            counter = 2
+            while name in existing:
+                name = f"{base} {counter}"
+                counter += 1
+            existing.add(name)
+
+            item = Item(name=name, offsets=[(0, 0)], color=(180, 180, 180))
+            slug = name.lower().replace(" ", "_")
+            out = tmp_path / f"{slug}.yaml"
+            save_item_yaml(item, out, item_id=slug)
+
+        files = list(tmp_path.glob("*.yaml"))
+        assert len(files) == 3
+        names = set()
+        for f in files:
+            tmpl = load_item_template(f)
+            names.add(tmpl.name)
+        assert names == {"New Item", "New Item 2", "New Item 3"}
+
 
 # =================================================================
 #  New item (copy)
@@ -421,6 +459,68 @@ class TestNewItemCopy:
             tags=set(src.tags),
         )
         result = validate_item(copy)
+        assert result.ok
+
+    def test_copy_auto_save(self, tmp_path: Path):
+        """Copying an item should auto-save a valid YAML with all properties."""
+        src = Item(
+            name="Sword",
+            offsets=[(0, 0), (1, 0), (2, 0)],
+            color=(200, 50, 50),
+            tags={"weapon"},
+            components=[DamageComponent(amount=5)],
+        )
+        # Simulate the copy logic from the editor
+        comps = [component_from_dict(c.to_dict()) for c in src.components]
+        copy = Item(
+            name=f"{src.name} (Copy)",
+            offsets=list(src._base_offsets),
+            color=src.color,
+            components=comps,
+            tags=set(src.tags),
+        )
+        tmpl_id = "sword__copy_"
+        out = tmp_path / f"{tmpl_id}.yaml"
+        save_item_yaml(copy, out, item_id=tmpl_id)
+
+        assert out.exists()
+        tmpl = load_item_template(out)
+        assert tmpl.name == "Sword (Copy)"
+        assert tmpl.shape == [(0, 0), (1, 0), (2, 0)]
+        assert tmpl.color == (200, 50, 50)
+        assert "weapon" in tmpl.tags
+        assert len(tmpl.component_defs) == 1
+        assert tmpl.component_defs[0]["type"] == "damage"
+
+    def test_copy_auto_save_round_trip(self, tmp_path: Path):
+        """Auto-saved copy can be loaded back and creates a valid item."""
+        src = Item(
+            name="Shield",
+            offsets=[(0, 0), (0, 1), (1, 0), (1, 1)],
+            color=(50, 50, 200),
+            tags={"armor", "metal"},
+            components=[HealComponent(amount=3), BuffComponent(stat="defense", value=1)],
+        )
+        comps = [component_from_dict(c.to_dict()) for c in src.components]
+        copy = Item(
+            name=f"{src.name} (Copy)",
+            offsets=list(src._base_offsets),
+            color=src.color,
+            components=comps,
+            tags=set(src.tags),
+        )
+        tmpl_id = "shield__copy_"
+        out = tmp_path / f"{tmpl_id}.yaml"
+        save_item_yaml(copy, out, item_id=tmpl_id)
+
+        # Load back and create an item from the template
+        tmpl = load_item_template(out)
+        restored = tmpl.create()
+        assert restored.name == "Shield (Copy)"
+        assert restored.color == (50, 50, 200)
+        assert restored.tags == {"armor", "metal"}
+        assert len(restored.components) == 2
+        result = validate_item(restored)
         assert result.ok
 
 
