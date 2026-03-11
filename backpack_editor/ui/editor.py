@@ -33,6 +33,7 @@ from backpack_editor.constants import (
     PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
     COMP_LIST_Y_OFFSET, COMP_ROW_HEIGHT,
     TAG_ROW_HEIGHT,
+    COLOR_ERROR_TEXT, COLOR_SUCCESS_TEXT,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.grid_model import PlacedItem
@@ -42,8 +43,23 @@ from backpack_editor.item_loader import (
     reload_item_registry,
     save_item_yaml,
     item_yaml_path_for_id,
+    delete_item_yaml,
 )
 from backpack_editor.save_load import save_grid, load_grid
+from backpack_editor.validation import (
+    validate_item,
+    validate_item_id,
+    parse_color_string,
+    parse_tags_string,
+    parse_shape_string,
+)
+from backpack_editor.component import (
+    DamageComponent,
+    HealComponent,
+    TriggerComponent,
+    BuffComponent,
+    component_registry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +199,7 @@ class Editor:
     # -----------------------------------------------------------------
 
     def _build_file_buttons(self) -> None:
-        """Create Save / Load / Clear / Reload buttons on the right panel."""
+        """Create file-op and item-management buttons on the right panel."""
         y = GRID_ORIGIN_Y
 
         self._btn_save = pygame_gui.elements.UIButton(
@@ -210,6 +226,32 @@ class Editor:
             manager=self.ui_manager,
         )
 
+        # --- Item management buttons ---
+        y += 60
+        mgmt_title = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 28),
+            text="Item Management",
+            manager=self.ui_manager,
+        )
+        y += 32
+        half_w = (PANEL_WIDTH - 4) // 2
+        self._btn_new_blank = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X, y, half_w, 36),
+            text="New (Blank)",
+            manager=self.ui_manager,
+        )
+        self._btn_new_copy = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X + half_w + 4, y, half_w, 36),
+            text="New (Copy)",
+            manager=self.ui_manager,
+        )
+        y += 44
+        self._btn_delete_item = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
+            text="Delete Selected Item",
+            manager=self.ui_manager,
+        )
+
     # -----------------------------------------------------------------
     #  Property panel (below status bar)
     # -----------------------------------------------------------------
@@ -219,6 +261,9 @@ class Editor:
         x = PROP_PANEL_X
         y = PROP_PANEL_Y
         w = PROP_PANEL_WIDTH
+        lbl_w = PROP_LABEL_WIDTH
+        entry_w = w - lbl_w - 4 - 80  # leave room for Apply button
+        btn_w = 72
 
         # Section title
         self._prop_title = pygame_gui.elements.UILabel(
@@ -228,68 +273,121 @@ class Editor:
         )
         y += PROP_ROW_HEIGHT + 4
 
-        # "Name:" label + text entry
+        # --- Name row: label + entry + Apply ---
         self._prop_name_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, PROP_LABEL_WIDTH, PROP_ROW_HEIGHT),
+            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
             text="Name:",
             manager=self.ui_manager,
         )
-        entry_x = x + PROP_LABEL_WIDTH + 4
-        entry_w = w - PROP_LABEL_WIDTH - 4 - 80  # leave room for Apply button
+        entry_x = x + lbl_w + 4
         self._prop_name_entry = pygame_gui.elements.UITextEntryLine(
             relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
             manager=self.ui_manager,
         )
-        # Apply button (to the right of the text entry)
         btn_x = entry_x + entry_w + 4
         self._btn_apply_name = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(btn_x, y, 72, PROP_ROW_HEIGHT),
+            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
             text="Apply",
             manager=self.ui_manager,
         )
-        y += PROP_ROW_HEIGHT + 8
+        y += PROP_ROW_HEIGHT + 4
 
-        # "Tags:" label + read-only value
+        # --- Color row: label + entry + Apply ---
+        self._prop_color_label = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
+            text="Color:",
+            manager=self.ui_manager,
+        )
+        self._prop_color_entry = pygame_gui.elements.UITextEntryLine(
+            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
+            manager=self.ui_manager,
+        )
+        self._btn_apply_color = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
+            text="Apply",
+            manager=self.ui_manager,
+        )
+        y += PROP_ROW_HEIGHT + 4
+
+        # --- Tags row: label + entry + Apply ---
         self._tag_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, PROP_LABEL_WIDTH, TAG_ROW_HEIGHT),
+            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
             text="Tags:",
             manager=self.ui_manager,
         )
-        self._tag_value = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(
-                x + PROP_LABEL_WIDTH + 4, y,
-                w - PROP_LABEL_WIDTH - 4, TAG_ROW_HEIGHT,
-            ),
-            text="",
+        self._tag_entry = pygame_gui.elements.UITextEntryLine(
+            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
             manager=self.ui_manager,
         )
-        y += TAG_ROW_HEIGHT + COMP_LIST_Y_OFFSET - 8
+        self._btn_apply_tags = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
+            text="Apply",
+            manager=self.ui_manager,
+        )
+        y += PROP_ROW_HEIGHT + 4
 
-        # "Components:" section header
+        # --- Shape row: label + entry + Apply ---
+        self._prop_shape_label = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
+            text="Shape:",
+            manager=self.ui_manager,
+        )
+        self._prop_shape_entry = pygame_gui.elements.UITextEntryLine(
+            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
+            manager=self.ui_manager,
+        )
+        self._btn_apply_shape = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
+            text="Apply",
+            manager=self.ui_manager,
+        )
+        y += PROP_ROW_HEIGHT + COMP_LIST_Y_OFFSET - 4
+
+        # --- Components section ---
         self._comp_header = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, w, COMP_ROW_HEIGHT),
+            relative_rect=pygame.Rect(x, y, w - 90, COMP_ROW_HEIGHT),
             text="Components:",
+            manager=self.ui_manager,
+        )
+        self._btn_add_comp = pygame_gui.elements.UIButton(
+            relative_rect=pygame.Rect(x + w - 86, y, 86, COMP_ROW_HEIGHT),
+            text="+ Add",
             manager=self.ui_manager,
         )
         y += COMP_ROW_HEIGHT + 2
 
-        # Pre-allocate a pool of labels for component summaries.
+        # Pre-allocate a pool of labels + delete buttons for component summaries
         self._MAX_COMP_LABELS = 6
         self._comp_labels: list[pygame_gui.elements.UILabel] = []
+        self._comp_del_btns: list[pygame_gui.elements.UIButton] = []
         for _ in range(self._MAX_COMP_LABELS):
             lbl = pygame_gui.elements.UILabel(
-                relative_rect=pygame.Rect(x + 12, y, w - 12, COMP_ROW_HEIGHT),
+                relative_rect=pygame.Rect(x + 12, y, w - 56, COMP_ROW_HEIGHT),
                 text="",
                 manager=self.ui_manager,
             )
+            del_btn = pygame_gui.elements.UIButton(
+                relative_rect=pygame.Rect(x + w - 40, y, 40, COMP_ROW_HEIGHT),
+                text="Del",
+                manager=self.ui_manager,
+            )
             self._comp_labels.append(lbl)
+            self._comp_del_btns.append(del_btn)
             y += COMP_ROW_HEIGHT + 2
 
-        # "Save YAML" button – writes the selected item back to its YAML file
+        # --- Save YAML button ---
         y += 4
         self._btn_save_yaml = pygame_gui.elements.UIButton(
             relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
             text="Save Item YAML",
+            manager=self.ui_manager,
+        )
+
+        # --- Validation error label ---
+        y += PROP_ROW_HEIGHT + 4
+        self._error_label = pygame_gui.elements.UILabel(
+            relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
+            text="",
             manager=self.ui_manager,
         )
 
@@ -303,21 +401,32 @@ class Editor:
             self._prop_name_label,
             self._prop_name_entry,
             self._btn_apply_name,
+            self._prop_color_label,
+            self._prop_color_entry,
+            self._btn_apply_color,
             self._tag_label,
-            self._tag_value,
+            self._tag_entry,
+            self._btn_apply_tags,
+            self._prop_shape_label,
+            self._prop_shape_entry,
+            self._btn_apply_shape,
             self._comp_header,
+            self._btn_add_comp,
             self._btn_save_yaml,
+            self._error_label,
         ):
             if visible:
                 widget.show()
             else:
                 widget.hide()
 
-        for lbl in self._comp_labels:
-            if visible:
-                pass  # individual visibility managed by _populate_comp_labels
-            else:
-                lbl.hide()
+        for i in range(self._MAX_COMP_LABELS):
+            if not visible:
+                self._comp_labels[i].hide()
+                self._comp_del_btns[i].hide()
+
+        if not visible:
+            self._error_label.set_text("")
 
     def _select_placed_item(self, placed: PlacedItem | None) -> None:
         """
@@ -325,27 +434,39 @@ class Editor:
         """
         self._selected_placed = placed
         if placed is not None:
-            self._prop_name_entry.set_text(placed.item.name)
-            if placed.item.tags:
-                self._tag_value.set_text(
-                    ", ".join(sorted(placed.item.tags))
-                )
+            item = placed.item
+            self._prop_name_entry.set_text(item.name)
+            self._prop_color_entry.set_text(
+                f"{item.color[0]}, {item.color[1]}, {item.color[2]}"
+            )
+            if item.tags:
+                self._tag_entry.set_text(", ".join(sorted(item.tags)))
             else:
-                self._tag_value.set_text("(none)")
+                self._tag_entry.set_text("")
+            # Shape: display base offsets
+            shape_str = "  ".join(
+                f"{r},{c}" for r, c in item._base_offsets
+            )
+            self._prop_shape_entry.set_text(shape_str)
             self._set_property_panel_visible(True)
-            self._populate_comp_labels(placed.item.components)
+            self._populate_comp_labels(item.components)
+            self._error_label.set_text("")
         else:
             self._set_property_panel_visible(False)
 
     def _populate_comp_labels(self, components: list) -> None:
         """Fill the component label pool with summary strings."""
-        for i, lbl in enumerate(self._comp_labels):
+        for i in range(self._MAX_COMP_LABELS):
+            lbl = self._comp_labels[i]
+            btn = self._comp_del_btns[i]
             if i < len(components):
                 lbl.set_text(f"\u2022 {components[i].summary()}")
                 lbl.show()
+                btn.show()
             else:
                 lbl.set_text("")
                 lbl.hide()
+                btn.hide()
 
     def _apply_rename(self) -> None:
         """Read the name entry and apply it to the selected item."""
@@ -353,13 +474,265 @@ class Editor:
             return
         new_name = self._prop_name_entry.get_text().strip()
         if not new_name:
-            self._status_label.set_text("Name must not be empty")
+            self._show_error("Name must not be empty")
             return
         try:
             self.grid.rename_item(self._selected_placed, new_name)
-            self._status_label.set_text(f'Renamed to "{new_name}"')
+            self._show_success(f'Renamed to "{new_name}"')
         except ValueError as exc:
-            self._status_label.set_text(str(exc))
+            self._show_error(str(exc))
+
+    # -----------------------------------------------------------------
+    #  Apply editable fields
+    # -----------------------------------------------------------------
+
+    def _apply_color(self) -> None:
+        """Read the color entry and apply it to the selected item."""
+        if self._selected_placed is None:
+            return
+        color = parse_color_string(self._prop_color_entry.get_text())
+        if color is None:
+            self._show_error("Invalid color. Use format: R, G, B (0-255)")
+            return
+        self._selected_placed.item.color = color
+        self._show_success(f"Color set to {color}")
+
+    def _apply_tags(self) -> None:
+        """Read the tags entry and apply to the selected item."""
+        if self._selected_placed is None:
+            return
+        text = self._tag_entry.get_text()
+        new_tags = parse_tags_string(text)
+        self._selected_placed.item.tags = new_tags
+        self._show_success(f"Tags: {sorted(new_tags) if new_tags else '(none)'}")
+
+    def _apply_shape(self) -> None:
+        """Read the shape entry and rebuild the item's offsets."""
+        if self._selected_placed is None:
+            return
+        text = self._prop_shape_entry.get_text()
+        offsets = parse_shape_string(text)
+        if offsets is None:
+            self._show_error("Invalid shape. Use: 0,0  1,0  2,0  2,1")
+            return
+        if (0, 0) not in offsets:
+            self._show_error("Shape must contain the anchor 0,0")
+            return
+
+        item = self._selected_placed.item
+        anchor_r = self._selected_placed.anchor_row
+        anchor_c = self._selected_placed.anchor_col
+
+        # Remove old placement, rebuild item with new shape, re-place
+        self.grid.remove_item(self._selected_placed)
+        item._base_offsets = sorted(set(offsets))
+        item._rotated_cache = {0: list(item._base_offsets)}
+        item._rotation = 0
+
+        if self.grid.can_place(item, anchor_r, anchor_c):
+            placed = self.grid.place_item(item, anchor_r, anchor_c)
+            self._selected_placed = placed
+            self._show_success("Shape updated")
+            self._select_placed_item(placed)
+        else:
+            # Can't fit: try to place at 0,0
+            if self.grid.can_place(item, 0, 0):
+                placed = self.grid.place_item(item, 0, 0)
+                self._selected_placed = placed
+                self._show_error("Shape updated (relocated to 0,0)")
+                self._select_placed_item(placed)
+            else:
+                self._show_error("New shape doesn't fit on the grid")
+                # Re-add old item back
+                self.grid.place_item(item, anchor_r, anchor_c)
+
+    def _add_component(self) -> None:
+        """Add a default DamageComponent to the selected item."""
+        if self._selected_placed is None:
+            return
+        item = self._selected_placed.item
+        if len(item.components) >= self._MAX_COMP_LABELS:
+            self._show_error(f"Max {self._MAX_COMP_LABELS} components reached")
+            return
+        item.components.append(DamageComponent(amount=1))
+        self._populate_comp_labels(item.components)
+        self._show_success("Added Damage +1 component")
+
+    def _delete_component(self, index: int) -> None:
+        """Delete the component at *index* from the selected item."""
+        if self._selected_placed is None:
+            return
+        item = self._selected_placed.item
+        if 0 <= index < len(item.components):
+            removed = item.components.pop(index)
+            self._populate_comp_labels(item.components)
+            self._show_success(f"Removed: {removed.summary()}")
+
+    # -----------------------------------------------------------------
+    #  New / Delete item
+    # -----------------------------------------------------------------
+
+    def _new_item_blank(self) -> None:
+        """Create a new blank item and place it on the grid at (0,0)."""
+        # Generate a unique name
+        base = "New Item"
+        existing = {t.name for t in self._item_templates.values()}
+        name = base
+        counter = 2
+        while name in existing:
+            name = f"{base} {counter}"
+            counter += 1
+
+        item = Item(
+            name=name,
+            offsets=[(0, 0)],
+            color=(180, 180, 180),
+        )
+
+        if self.grid.can_place(item, 0, 0):
+            placed = self.grid.place_item(item, 0, 0)
+            self._held_item = None
+            self._held_template_id = None
+            self._select_placed_item(placed)
+            self._show_success(f"Created blank item: {name}")
+        else:
+            self._show_error("Cannot place new item — grid (0,0) is occupied")
+
+    def _new_item_copy(self) -> None:
+        """Create a copy of the currently selected item."""
+        if self._selected_placed is None:
+            self._show_error("Select an item first to copy it")
+            return
+
+        src = self._selected_placed.item
+        existing = {t.name for t in self._item_templates.values()}
+        # Also include placed item names
+        for p in self.grid.placed_items:
+            existing.add(p.item.name)
+
+        name = f"{src.name} (Copy)"
+        counter = 2
+        while name in existing:
+            name = f"{src.name} (Copy {counter})"
+            counter += 1
+
+        # Deep-copy components
+        from backpack_editor.component import component_from_dict
+        comps = [component_from_dict(c.to_dict()) for c in src.components]
+
+        item = Item(
+            name=name,
+            offsets=list(src._base_offsets),
+            color=src.color,
+            components=comps,
+            tags=set(src.tags),
+        )
+
+        # Try to place near the original
+        anchor_r = self._selected_placed.anchor_row
+        anchor_c = self._selected_placed.anchor_col
+        placed = None
+        # Search for a nearby valid placement
+        for dr in range(GRID_ROWS):
+            for dc in range(GRID_COLS):
+                r = (anchor_r + dr) % GRID_ROWS
+                c = (anchor_c + dc) % GRID_COLS
+                if self.grid.can_place(item, r, c):
+                    placed = self.grid.place_item(item, r, c)
+                    break
+            if placed:
+                break
+
+        if placed:
+            self._held_item = None
+            self._held_template_id = None
+            self._select_placed_item(placed)
+            self._show_success(f"Copied to: {name}")
+        else:
+            self._show_error("No room to place the copy on the grid")
+
+    def _delete_selected_item(self) -> None:
+        """
+        Delete the selected item from the grid and its YAML file.
+
+        Moves the YAML file to a _trash/ folder.
+        """
+        if self._selected_placed is None:
+            self._show_error("Select an item to delete")
+            return
+
+        item = self._selected_placed.item
+        tmpl_id = self._resolve_template_id(item)
+
+        # Remove from grid
+        self.grid.remove_item(self._selected_placed)
+        self._select_placed_item(None)
+
+        # Move the YAML file to trash
+        try:
+            removed_path = delete_item_yaml(tmpl_id, recycle=True)
+            if removed_path:
+                self._show_success(
+                    f"Deleted '{item.name}' (YAML moved to _trash/)"
+                )
+                # Reload the item list
+                self._do_reload_yaml()
+            else:
+                self._show_success(
+                    f"Removed '{item.name}' from grid (no YAML file found)"
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to delete item YAML: %s", exc)
+            self._show_error(f"Delete failed: {exc}")
+
+    # -----------------------------------------------------------------
+    #  Validation helpers
+    # -----------------------------------------------------------------
+
+    def _show_error(self, msg: str) -> None:
+        """Show an error message in both the error label and status bar."""
+        self._error_label.set_text(msg)
+        self._status_label.set_text(msg)
+
+    def _show_success(self, msg: str) -> None:
+        """Show a success message; clear the error label."""
+        self._error_label.set_text("")
+        self._status_label.set_text(msg)
+
+    def _validate_before_save(self) -> bool:
+        """
+        Run validation on the selected item before saving.
+
+        Returns True if validation passes, False otherwise.
+        """
+        if self._selected_placed is None:
+            return False
+
+        item = self._selected_placed.item
+        tmpl_id = self._resolve_template_id(item)
+
+        # Gather existing names (excluding the current item's original name)
+        existing_names = [t.name for t in self._item_templates.values()]
+        original_tmpl = self._item_templates.get(tmpl_id)
+        original_name = original_tmpl.name if original_tmpl else None
+
+        result = validate_item(
+            item,
+            existing_names=existing_names,
+            original_name=original_name,
+        )
+
+        if not result.ok:
+            self._show_error(result.first_message())
+            return False
+
+        # Also validate the item id
+        id_result = validate_item_id(tmpl_id)
+        if not id_result.ok:
+            self._show_error(id_result.first_message())
+            return False
+
+        return True
 
     # -----------------------------------------------------------------
     #  Save selected item to YAML
@@ -369,12 +742,14 @@ class Editor:
         """
         Write the currently selected item back to its YAML file.
 
-        Determines the file path by looking up the item's template id
-        in the registry (tries to overwrite the original file).  If
-        the item has no known template id (e.g. it was placed from a
-        loaded JSON save), a new file is created based on the name.
+        Runs validation first, then determines the file path by
+        looking up the item's template id in the registry.
         """
         if self._selected_placed is None:
+            return
+
+        # Validate before saving
+        if not self._validate_before_save():
             return
 
         item = self._selected_placed.item
@@ -395,12 +770,12 @@ class Editor:
                 item_id=tmpl_id,
                 description=description,
             )
-            self._status_label.set_text(
-                f"Saved YAML: {saved_path.name}"
-            )
+            self._show_success(f"Saved YAML: {saved_path.name}")
+            # Reload to pick up the changes
+            self._do_reload_yaml()
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to save item YAML: %s", exc)
-            self._status_label.set_text(f"YAML save failed: {exc}")
+            self._show_error(f"YAML save failed: {exc}")
 
     def _resolve_template_id(self, item: Item) -> str:
         """
@@ -474,6 +849,12 @@ class Editor:
             elif event.type == pygame_gui.UI_TEXT_ENTRY_FINISHED:
                 if event.ui_element is self._prop_name_entry:
                     self._apply_rename()
+                elif event.ui_element is self._prop_color_entry:
+                    self._apply_color()
+                elif event.ui_element is self._tag_entry:
+                    self._apply_tags()
+                elif event.ui_element is self._prop_shape_entry:
+                    self._apply_shape()
 
             self.ui_manager.process_events(event)
 
@@ -481,7 +862,14 @@ class Editor:
 
     def _on_key_down(self, event: pygame.event.Event) -> None:
         """Handle keyboard shortcuts."""
-        if self._prop_name_entry.is_focused:
+        # Skip shortcuts when any text entry is focused
+        text_entries = [
+            self._prop_name_entry,
+            self._prop_color_entry,
+            self._tag_entry,
+            self._prop_shape_entry,
+        ]
+        if any(e.is_focused for e in text_entries):
             return
 
         mods = pygame.key.get_mods()
@@ -525,17 +913,44 @@ class Editor:
                     self._select_placed_item(None)
                 return
 
-        # Property panel – Apply rename
+        # --- Property panel buttons ---
         if event.ui_element is self._btn_apply_name:
             self._apply_rename()
             return
-
-        # Property panel – Save item YAML
+        if event.ui_element is self._btn_apply_color:
+            self._apply_color()
+            return
+        if event.ui_element is self._btn_apply_tags:
+            self._apply_tags()
+            return
+        if event.ui_element is self._btn_apply_shape:
+            self._apply_shape()
+            return
+        if event.ui_element is self._btn_add_comp:
+            self._add_component()
+            return
         if event.ui_element is self._btn_save_yaml:
             self._do_save_item_yaml()
             return
 
-        # File operation buttons
+        # Component delete buttons
+        for i, del_btn in enumerate(self._comp_del_btns):
+            if event.ui_element is del_btn:
+                self._delete_component(i)
+                return
+
+        # --- Item management buttons ---
+        if event.ui_element is self._btn_new_blank:
+            self._new_item_blank()
+            return
+        if event.ui_element is self._btn_new_copy:
+            self._new_item_copy()
+            return
+        if event.ui_element is self._btn_delete_item:
+            self._delete_selected_item()
+            return
+
+        # --- File operation buttons ---
         if event.ui_element is self._btn_save:
             self._do_save()
         elif event.ui_element is self._btn_load:
@@ -694,5 +1109,16 @@ class Editor:
 
         # Draw colour shape previews ON TOP of the item list buttons
         self._draw_item_list_previews()
+
+        # Draw color swatch next to the color entry if an item is selected
+        if self._selected_placed is not None:
+            color = self._selected_placed.item.color
+            swatch_rect = pygame.Rect(
+                self._prop_color_label.relative_rect.x - 24,
+                self._prop_color_label.relative_rect.y + 4,
+                20, 20,
+            )
+            self.screen.fill(color, swatch_rect)
+            pygame.draw.rect(self.screen, (255, 255, 255), swatch_rect, 1)
 
         pygame.display.flip()

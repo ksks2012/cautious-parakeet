@@ -261,6 +261,54 @@ def save_item_yaml(
     return path
 
 
+def delete_item_yaml(
+    item_id: str,
+    directory: str | Path | None = None,
+    *,
+    recycle: bool = True,
+) -> Path | None:
+    """
+    Delete (or recycle) the YAML file for *item_id*.
+
+    Parameters
+    ----------
+    item_id : str
+        The item id whose file should be removed.
+    directory : path-like, optional
+        Scan this directory.  Defaults to the standard data dir.
+    recycle : bool, default True
+        When *True*, the file is moved to a ``_trash/`` sub-directory
+        instead of being permanently deleted.
+
+    Returns
+    -------
+    Path or None
+        The path that was removed (or moved), or *None* if no file
+        was found.
+    """
+    import shutil
+
+    path = item_yaml_path_for_id(item_id, directory=directory)
+    if not path.exists():
+        logger.warning("No YAML file found for %r", item_id)
+        return None
+
+    if recycle:
+        trash_dir = path.parent / "_trash"
+        trash_dir.mkdir(exist_ok=True)
+        dest = trash_dir / path.name
+        # If a file with the same name is already in trash, overwrite it
+        if dest.exists():
+            dest.unlink()
+        shutil.move(str(path), str(dest))
+        logger.info("Recycled %s → %s", path.name, dest)
+    else:
+        path.unlink()
+        logger.info("Deleted %s", path)
+
+    return path
+
+
 def item_yaml_path_for_id(item_id: str, directory: str | Path | None = None) -> Path:
     """
     Return the expected YAML file path for a given item id.

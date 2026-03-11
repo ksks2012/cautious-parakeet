@@ -6,7 +6,7 @@ Global constants for the backpack grid editor.
 
 # --- Window ---
 WINDOW_WIDTH = 1100
-WINDOW_HEIGHT = 920
+WINDOW_HEIGHT = 1000
 WINDOW_TITLE = "Backpack Editor"
 FPS = 60
 
@@ -63,6 +63,10 @@ COMP_ROW_HEIGHT = 22            # px height for each component line
 
 # --- Tag display in property panel ---
 TAG_ROW_HEIGHT = 22             # px height for the tags line
+
+# --- Validation overlay ---
+COLOR_ERROR_TEXT = (255, 80, 80)        # red for error messages
+COLOR_SUCCESS_TEXT = (80, 220, 80)      # green for success messages
 
 # --- Font ---
 COORD_FONT_SIZE = 14
