@@ -38,17 +38,10 @@ from backpack_editor.constants import (
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.grid_model import PlacedItem
 from backpack_editor.item import Item
-from backpack_editor.item_loader import (
-    ItemTemplate,
-    reload_item_registry,
-    save_item_yaml,
-    item_yaml_path_for_id,
-    delete_item_yaml,
-)
+from backpack_editor.item_catalog import ItemCatalog
+from backpack_editor.item_loader import ItemTemplate
 from backpack_editor.save_load import save_grid, load_grid
 from backpack_editor.validation import (
-    validate_item,
-    validate_item_id,
     parse_color_string,
     parse_tags_string,
     parse_shape_string,
@@ -95,10 +88,9 @@ class Editor:
         # --- Currently selected placed item (for property panel) ---
         self._selected_placed: PlacedItem | None = None
 
-        # --- Load item templates from YAML (fault-tolerant) ---
-        self._item_templates: dict[str, ItemTemplate] = {}
-        self._load_errors: list[str] = []
-        self._load_all_items()
+        # --- Item catalog (pure-logic layer for YAML management) ---
+        self._catalog = ItemCatalog()
+        self._catalog.load_all()
 
         # --- Status label ---
         self._status_label = pygame_gui.elements.UILabel(
@@ -123,30 +115,20 @@ class Editor:
         self._build_property_panel()
 
         # Show load errors in status bar (if any)
-        if self._load_errors:
+        if self._catalog.error_count:
             self._status_label.set_text(
-                f"Loaded {len(self._item_templates)} items "
-                f"({len(self._load_errors)} errors - see console)"
+                f"Loaded {self._catalog.template_count} items "
+                f"({self._catalog.error_count} errors - see console)"
             )
 
     # -----------------------------------------------------------------
-    #  Data loading
+    #  Convenience access to catalog data
     # -----------------------------------------------------------------
 
-    def _load_all_items(self) -> None:
-        """
-        Load all YAML item definitions at startup.
-
-        Uses strict=False so invalid files produce warnings instead of
-        crashing the editor.  Errors are collected in _load_errors.
-        """
-        self._load_errors = []
-        try:
-            self._item_templates = reload_item_registry(strict=False)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to load item data: %s", exc)
-            self._load_errors.append(str(exc))
-            self._item_templates = {}
+    @property
+    def _item_templates(self) -> dict[str, ItemTemplate]:
+        """Shortcut: delegate to catalog so existing code keeps working."""
+        return self._catalog.templates
 
     # -----------------------------------------------------------------
     #  Left-side item list
@@ -574,43 +556,23 @@ class Editor:
 
     def _new_item_blank(self) -> None:
         """Create a new blank item, save its YAML, and place on the grid."""
-        # Generate a unique name
-        base = "New Item"
-        existing = {t.name for t in self._item_templates.values()}
-        name = base
-        counter = 2
-        while name in existing:
-            name = f"{base} {counter}"
-            counter += 1
-
-        item = Item(
-            name=name,
-            offsets=[(0, 0)],
-            color=(180, 180, 180),
-        )
-
-        # Save YAML first so the item list can pick it up
-        tmpl_id = self._resolve_template_id(item)
-        try:
-            yaml_path = item_yaml_path_for_id(tmpl_id)
-            save_item_yaml(item, yaml_path, item_id=tmpl_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to save new item YAML: %s", exc)
-            self._show_error(f"Save failed: {exc}")
+        result = self._catalog.create_blank()
+        if not result.ok:
+            self._show_error(result.message)
             return
 
-        # Reload templates so the new item appears in the left-side list
-        self._do_reload_yaml()
+        self._rebuild_item_list()
+        item = result.item
 
         if self.grid.can_place(item, 0, 0):
             placed = self.grid.place_item(item, 0, 0)
             self._held_item = None
-            self._held_template_id = tmpl_id
+            self._held_template_id = result.template_id
             self._select_placed_item(placed)
-            self._show_success(f"Created & saved: {name}")
+            self._show_success(result.message)
         else:
             self._show_success(
-                f"Created & saved: {name} (grid full — pick from list)"
+                f"{result.message} (grid full — pick from list)"
             )
 
     def _new_item_copy(self) -> None:
@@ -620,47 +582,19 @@ class Editor:
             return
 
         src = self._selected_placed.item
-        existing = {t.name for t in self._item_templates.values()}
-        # Also include placed item names
-        for p in self.grid.placed_items:
-            existing.add(p.item.name)
-
-        name = f"{src.name} (Copy)"
-        counter = 2
-        while name in existing:
-            name = f"{src.name} (Copy {counter})"
-            counter += 1
-
-        # Deep-copy components
-        from backpack_editor.component import component_from_dict
-        comps = [component_from_dict(c.to_dict()) for c in src.components]
-
-        item = Item(
-            name=name,
-            offsets=list(src._base_offsets),
-            color=src.color,
-            components=comps,
-            tags=set(src.tags),
-        )
-
-        # Save YAML first so the item list can pick it up
-        tmpl_id = self._resolve_template_id(item)
-        try:
-            yaml_path = item_yaml_path_for_id(tmpl_id)
-            save_item_yaml(item, yaml_path, item_id=tmpl_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to save copied item YAML: %s", exc)
-            self._show_error(f"Save failed: {exc}")
+        extra = {p.item.name for p in self.grid.placed_items}
+        result = self._catalog.create_copy(src, extra_names=extra)
+        if not result.ok:
+            self._show_error(result.message)
             return
 
-        # Reload templates so the new item appears in the left-side list
-        self._do_reload_yaml()
+        self._rebuild_item_list()
+        item = result.item
 
         # Try to place near the original
         anchor_r = self._selected_placed.anchor_row
         anchor_c = self._selected_placed.anchor_col
         placed = None
-        # Search for a nearby valid placement
         for dr in range(GRID_ROWS):
             for dc in range(GRID_COLS):
                 r = (anchor_r + dr) % GRID_ROWS
@@ -673,12 +607,12 @@ class Editor:
 
         if placed:
             self._held_item = None
-            self._held_template_id = tmpl_id
+            self._held_template_id = result.template_id
             self._select_placed_item(placed)
-            self._show_success(f"Copied & saved: {name}")
+            self._show_success(result.message)
         else:
             self._show_success(
-                f"Copied & saved: {name} (grid full — pick from list)"
+                f"{result.message} (grid full — pick from list)"
             )
 
     def _delete_selected_item(self) -> None:
@@ -692,28 +626,25 @@ class Editor:
             return
 
         item = self._selected_placed.item
-        tmpl_id = self._resolve_template_id(item)
+        tmpl_id = self._catalog.resolve_template_id(item)
 
         # Remove from grid
         self.grid.remove_item(self._selected_placed)
         self._select_placed_item(None)
 
-        # Move the YAML file to trash
-        try:
-            removed_path = delete_item_yaml(tmpl_id, recycle=True)
-            if removed_path:
-                self._show_success(
-                    f"Deleted '{item.name}' (YAML moved to _trash/)"
-                )
-                # Reload the item list
-                self._do_reload_yaml()
-            else:
+        result = self._catalog.delete(tmpl_id, recycle=True)
+        if result.ok:
+            if "No YAML" in result.message:
                 self._show_success(
                     f"Removed '{item.name}' from grid (no YAML file found)"
                 )
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to delete item YAML: %s", exc)
-            self._show_error(f"Delete failed: {exc}")
+            else:
+                self._show_success(
+                    f"Deleted '{item.name}' (YAML moved to _trash/)"
+                )
+                self._rebuild_item_list()
+        else:
+            self._show_error(result.message)
 
     # -----------------------------------------------------------------
     #  Validation helpers
@@ -734,35 +665,12 @@ class Editor:
         Run validation on the selected item before saving.
 
         Returns True if validation passes, False otherwise.
+        Delegates to ItemCatalog.save_item() for the actual validation
+        logic; this method is kept for the property-panel "Save YAML"
+        button flow.
         """
-        if self._selected_placed is None:
-            return False
-
-        item = self._selected_placed.item
-        tmpl_id = self._resolve_template_id(item)
-
-        # Gather existing names (excluding the current item's original name)
-        existing_names = [t.name for t in self._item_templates.values()]
-        original_tmpl = self._item_templates.get(tmpl_id)
-        original_name = original_tmpl.name if original_tmpl else None
-
-        result = validate_item(
-            item,
-            existing_names=existing_names,
-            original_name=original_name,
-        )
-
-        if not result.ok:
-            self._show_error(result.first_message())
-            return False
-
-        # Also validate the item id
-        id_result = validate_item_id(tmpl_id)
-        if not id_result.ok:
-            self._show_error(id_result.first_message())
-            return False
-
-        return True
+        # Validation is now done inside _do_save_item_yaml via catalog.
+        return self._selected_placed is not None
 
     # -----------------------------------------------------------------
     #  Save selected item to YAML
@@ -772,53 +680,32 @@ class Editor:
         """
         Write the currently selected item back to its YAML file.
 
-        Runs validation first, then determines the file path by
-        looking up the item's template id in the registry.
+        Delegates validation and saving to the catalog.
         """
         if self._selected_placed is None:
             return
 
-        # Validate before saving
-        if not self._validate_before_save():
-            return
-
         item = self._selected_placed.item
 
-        # Try to find the template id for this item
-        tmpl_id = self._resolve_template_id(item)
-        try:
-            yaml_path = item_yaml_path_for_id(tmpl_id)
-            # Preserve description from existing template if available
-            description = ""
-            tmpl = self._item_templates.get(tmpl_id)
-            if tmpl is not None:
-                description = tmpl.description
+        # Determine the original name for the duplicate-name check
+        tmpl_id = self._catalog.resolve_template_id(item)
+        original_tmpl = self._catalog.get_template(tmpl_id)
+        original_name = original_tmpl.name if original_tmpl else None
 
-            saved_path = save_item_yaml(
-                item,
-                yaml_path,
-                item_id=tmpl_id,
-                description=description,
-            )
-            self._show_success(f"Saved YAML: {saved_path.name}")
-            # Reload to pick up the changes
-            self._do_reload_yaml()
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to save item YAML: %s", exc)
-            self._show_error(f"YAML save failed: {exc}")
+        result = self._catalog.save_item(item, original_name=original_name)
+        if result.ok:
+            self._show_success(result.message)
+            self._rebuild_item_list()
+        else:
+            self._show_error(result.message)
 
     def _resolve_template_id(self, item: Item) -> str:
         """
         Find the template id that corresponds to *item*.
 
-        First checks if the item name matches any known template.
-        Falls back to a slug derived from the item name.
+        Delegates to the catalog.
         """
-        for tmpl_id, tmpl in self._item_templates.items():
-            if tmpl.name == item.name:
-                return tmpl_id
-        # Fallback: slugify the name
-        return item.name.lower().replace(" ", "_").replace("-", "_")
+        return self._catalog.resolve_template_id(item)
 
     # -----------------------------------------------------------------
     #  Reload YAML at runtime
@@ -826,28 +713,28 @@ class Editor:
 
     def _do_reload_yaml(self) -> None:
         """Reload all YAML item definitions and rebuild the item list."""
-        self._load_all_items()
+        self._catalog.reload()
+        self._rebuild_item_list()
 
-        # Remove old item buttons
-        for btn, _ in self._item_buttons:
-            btn.kill()
-        self._item_buttons.clear()
-
-        # Rebuild the item list
-        self._build_item_list()
-
-        # Drop currently held item (template may have changed)
-        self._held_item = None
-        self._held_template_id = None
-
-        count = len(self._item_templates)
-        errs = len(self._load_errors)
+        count = self._catalog.template_count
+        errs = self._catalog.error_count
         if errs:
             self._status_label.set_text(
                 f"Reloaded: {count} items, {errs} errors - see console"
             )
         else:
             self._status_label.set_text(f"Reloaded {count} items from YAML")
+
+    def _rebuild_item_list(self) -> None:
+        """Tear down and rebuild the left-side item button list."""
+        for btn, _ in self._item_buttons:
+            btn.kill()
+        self._item_buttons.clear()
+        self._build_item_list()
+
+        # Drop currently held item (template may have changed)
+        self._held_item = None
+        self._held_template_id = None
 
     # -----------------------------------------------------------------
     #  Main loop
