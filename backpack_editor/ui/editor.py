@@ -26,8 +26,7 @@ from backpack_editor.constants import (
     WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE, FPS,
     COLOR_BG, COLOR_TITLE_TEXT, TITLE_FONT_SIZE,
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
-    ITEM_LIST_X, ITEM_LIST_Y, ITEM_LIST_WIDTH, ITEM_LIST_ROW_HEIGHT,
-    ITEM_PREVIEW_SIZE, ITEM_PREVIEW_X_OFFSET, ITEM_PREVIEW_Y_OFFSET,
+    ITEM_LIST_X,
     PANEL_X, PANEL_WIDTH,
     PROP_PANEL_X, PROP_PANEL_Y, PROP_PANEL_WIDTH,
     PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
@@ -36,6 +35,7 @@ from backpack_editor.constants import (
     COLOR_ERROR_TEXT, COLOR_SUCCESS_TEXT,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
+from backpack_editor.ui.item_list_panel import ItemListPanel
 from backpack_editor.grid_model import PlacedItem
 from backpack_editor.item import Item
 from backpack_editor.item_catalog import ItemCatalog
@@ -105,8 +105,11 @@ class Editor:
         )
 
         # --- Build the item list on the left panel ---
-        self._item_buttons: list[tuple[pygame_gui.elements.UIButton, str]] = []
-        self._build_item_list()
+        self._item_list_panel = ItemListPanel(
+            self.ui_manager,
+            self._catalog.templates,
+            on_item_picked=self._on_item_picked,
+        )
 
         # --- File operation buttons (right panel) ---
         self._build_file_buttons()
@@ -131,50 +134,14 @@ class Editor:
         return self._catalog.templates
 
     # -----------------------------------------------------------------
-    #  Left-side item list
+    #  Item-list callback
     # -----------------------------------------------------------------
 
-    def _build_item_list(self) -> None:
-        """
-        Create one button per loaded item template in the left panel.
-
-        Each button shows the item name; a colour shape preview is
-        drawn on top during _draw_item_list_previews().
-        """
-        y = ITEM_LIST_Y
-        for tmpl_id, tmpl in self._item_templates.items():
-            # Indent the button text to make room for the colour preview
-            display_text = f"      {tmpl.name}"
-            btn = pygame_gui.elements.UIButton(
-                relative_rect=pygame.Rect(
-                    ITEM_LIST_X, y, ITEM_LIST_WIDTH, ITEM_LIST_ROW_HEIGHT - 4,
-                ),
-                text=display_text,
-                manager=self.ui_manager,
-            )
-            self._item_buttons.append((btn, tmpl_id))
-            y += ITEM_LIST_ROW_HEIGHT
-
-    def _draw_item_list_previews(self) -> None:
-        """Draw small colour shape previews on each item list button."""
-        sz = ITEM_PREVIEW_SIZE
-        for btn, tmpl_id in self._item_buttons:
-            tmpl = self._item_templates.get(tmpl_id)
-            if tmpl is None:
-                continue
-
-            base_x = btn.relative_rect.x + ITEM_PREVIEW_X_OFFSET
-            base_y = btn.relative_rect.y + ITEM_PREVIEW_Y_OFFSET
-            color = tmpl.color
-
-            for dr, dc in tmpl.shape:
-                rect = pygame.Rect(
-                    base_x + dc * (sz + 1),
-                    base_y + dr * (sz + 1),
-                    sz, sz,
-                )
-                self.screen.fill(color, rect)
-                pygame.draw.rect(self.screen, (255, 255, 255), rect, 1)
+    def _on_item_picked(self, tmpl_id: str, tmpl: ItemTemplate) -> None:
+        """Called by ItemListPanel when the user clicks an item button."""
+        self._held_item = tmpl.create()
+        self._held_template_id = tmpl_id
+        self._select_placed_item(None)
 
     # -----------------------------------------------------------------
     #  Right panel (file operations)
@@ -727,10 +694,7 @@ class Editor:
 
     def _rebuild_item_list(self) -> None:
         """Tear down and rebuild the left-side item button list."""
-        for btn, _ in self._item_buttons:
-            btn.kill()
-        self._item_buttons.clear()
-        self._build_item_list()
+        self._item_list_panel.rebuild(self._catalog.templates)
 
         # Drop currently held item (template may have changed)
         self._held_item = None
@@ -820,15 +784,9 @@ class Editor:
 
     def _on_ui_button(self, event: pygame.event.Event) -> None:
         """Handle item list and file-operation button clicks."""
-        # Item list buttons
-        for btn, tmpl_id in self._item_buttons:
-            if event.ui_element is btn:
-                tmpl = self._item_templates.get(tmpl_id)
-                if tmpl is not None:
-                    self._held_item = tmpl.create()
-                    self._held_template_id = tmpl_id
-                    self._select_placed_item(None)
-                return
+        # Item list buttons — delegate to the panel
+        if self._item_list_panel.handle_button_event(event.ui_element):
+            return
 
         # --- Property panel buttons ---
         if event.ui_element is self._btn_apply_name:
@@ -1025,7 +983,7 @@ class Editor:
         self.ui_manager.draw_ui(self.screen)
 
         # Draw colour shape previews ON TOP of the item list buttons
-        self._draw_item_list_previews()
+        self._item_list_panel.draw_previews(self.screen)
 
         # Draw color swatch next to the color entry if an item is selected
         if self._selected_placed is not None:
