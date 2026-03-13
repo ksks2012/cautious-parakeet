@@ -27,11 +27,12 @@ from backpack_editor.constants import (
     COLOR_BG, COLOR_TITLE_TEXT, TITLE_FONT_SIZE,
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
     ITEM_LIST_X,
-    PANEL_X, PANEL_WIDTH,
+    PANEL_X,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.ui.item_list_panel import ItemListPanel
 from backpack_editor.ui.property_panel import PropertyPanel
+from backpack_editor.ui.toolbar_panel import ToolbarPanel
 from backpack_editor.grid_model import PlacedItem
 from backpack_editor.item import Item
 from backpack_editor.item_catalog import ItemCatalog
@@ -62,7 +63,6 @@ class Editor:
         self.grid = GridRenderer(rows=GRID_ROWS, cols=GRID_COLS)
 
         self._title_font = pygame.font.SysFont("monospace", TITLE_FONT_SIZE, bold=True)
-        self._panel_font = pygame.font.SysFont("monospace", 14)
         self.running = True
 
         # --- Held item (the one following the cursor) ---
@@ -95,8 +95,17 @@ class Editor:
             on_item_picked=self._on_item_picked,
         )
 
-        # --- File operation buttons (right panel) ---
-        self._build_file_buttons()
+        # --- File operation + item management toolbar (right panel) ---
+        self._toolbar = ToolbarPanel(
+            self.ui_manager,
+            on_save=self._do_save,
+            on_load=self._do_load,
+            on_clear=self._do_clear,
+            on_reload=self._do_reload_yaml,
+            on_new_blank=self._new_item_blank,
+            on_new_copy=self._new_item_copy,
+            on_delete=self._delete_selected_item,
+        )
 
         # --- Property panel (below status bar) ---
         self._prop_panel = PropertyPanel(
@@ -132,64 +141,6 @@ class Editor:
         self._held_item = tmpl.create()
         self._held_template_id = tmpl_id
         self._select_placed_item(None)
-
-    # -----------------------------------------------------------------
-    #  Right panel (file operations)
-    # -----------------------------------------------------------------
-
-    def _build_file_buttons(self) -> None:
-        """Create file-op and item-management buttons on the right panel."""
-        y = GRID_ORIGIN_Y
-
-        self._btn_save = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
-            text="Save  (Ctrl+S)",
-            manager=self.ui_manager,
-        )
-        y += 44
-        self._btn_load = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
-            text="Load  (Ctrl+O)",
-            manager=self.ui_manager,
-        )
-        y += 44
-        self._btn_clear = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
-            text="Clear All",
-            manager=self.ui_manager,
-        )
-        y += 44
-        self._btn_reload = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
-            text="Reload YAML",
-            manager=self.ui_manager,
-        )
-
-        # --- Item management buttons ---
-        y += 60
-        mgmt_title = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 28),
-            text="Item Management",
-            manager=self.ui_manager,
-        )
-        y += 32
-        half_w = (PANEL_WIDTH - 4) // 2
-        self._btn_new_blank = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X, y, half_w, 36),
-            text="New (Blank)",
-            manager=self.ui_manager,
-        )
-        self._btn_new_copy = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X + half_w + 4, y, half_w, 36),
-            text="New (Copy)",
-            manager=self.ui_manager,
-        )
-        y += 44
-        self._btn_delete_item = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(PANEL_X, y, PANEL_WIDTH, 36),
-            text="Delete Selected Item",
-            manager=self.ui_manager,
-        )
 
     # -----------------------------------------------------------------
     #  Property-panel callbacks
@@ -387,14 +338,6 @@ class Editor:
         else:
             self._show_error(result.message)
 
-    def _resolve_template_id(self, item: Item) -> str:
-        """
-        Find the template id that corresponds to *item*.
-
-        Delegates to the catalog.
-        """
-        return self._catalog.resolve_template_id(item)
-
     # -----------------------------------------------------------------
     #  Reload YAML at runtime
     # -----------------------------------------------------------------
@@ -491,39 +434,18 @@ class Editor:
             self._try_remove(cell.row, cell.col)
 
     def _on_ui_button(self, event: pygame.event.Event) -> None:
-        """Handle item list and file-operation button clicks."""
-        # Item list buttons — delegate to the panel
+        """Handle button clicks — delegate to sub-panels."""
+        # Item list buttons
         if self._item_list_panel.handle_button_event(event.ui_element):
             return
 
-        # --- Property panel buttons ---
+        # Property panel buttons
         if self._prop_panel.handle_button_event(event.ui_element):
             return
 
-        # --- Item management buttons ---
-        if event.ui_element is self._btn_new_blank:
-            self._new_item_blank()
+        # Toolbar buttons (file ops + item management)
+        if self._toolbar.handle_button_event(event.ui_element):
             return
-        if event.ui_element is self._btn_new_copy:
-            self._new_item_copy()
-            return
-        if event.ui_element is self._btn_delete_item:
-            self._delete_selected_item()
-            return
-
-        # --- File operation buttons ---
-        if event.ui_element is self._btn_save:
-            self._do_save()
-        elif event.ui_element is self._btn_load:
-            self._do_load()
-        elif event.ui_element is self._btn_clear:
-            self.grid.clear()
-            self._held_item = None
-            self._held_template_id = None
-            self._select_placed_item(None)
-            self._status_label.set_text("Grid cleared")
-        elif event.ui_element is self._btn_reload:
-            self._do_reload_yaml()
 
     # -----------------------------------------------------------------
     #  Place / Remove
@@ -555,7 +477,7 @@ class Editor:
             self.grid.remove_item(placed)
 
     # -----------------------------------------------------------------
-    #  Save / Load
+    #  Save / Load / Clear
     # -----------------------------------------------------------------
 
     def _do_save(self) -> None:
@@ -578,6 +500,14 @@ class Editor:
             self._status_label.set_text(f"No save file found ({_DEFAULT_SAVE})")
         except Exception as exc:  # noqa: BLE001
             self._status_label.set_text(f"Load failed: {exc}")
+
+    def _do_clear(self) -> None:
+        """Clear the grid and reset held / selection state."""
+        self.grid.clear()
+        self._held_item = None
+        self._held_template_id = None
+        self._select_placed_item(None)
+        self._status_label.set_text("Grid cleared")
 
     # -----------------------------------------------------------------
     #  Logic update
