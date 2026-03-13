@@ -28,31 +28,15 @@ from backpack_editor.constants import (
     GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_ROWS, GRID_COLS, CELL_SIZE,
     ITEM_LIST_X,
     PANEL_X, PANEL_WIDTH,
-    PROP_PANEL_X, PROP_PANEL_Y, PROP_PANEL_WIDTH,
-    PROP_LABEL_WIDTH, PROP_ROW_HEIGHT,
-    COMP_LIST_Y_OFFSET, COMP_ROW_HEIGHT,
-    TAG_ROW_HEIGHT,
-    COLOR_ERROR_TEXT, COLOR_SUCCESS_TEXT,
 )
 from backpack_editor.ui.grid_renderer import GridRenderer
 from backpack_editor.ui.item_list_panel import ItemListPanel
+from backpack_editor.ui.property_panel import PropertyPanel
 from backpack_editor.grid_model import PlacedItem
 from backpack_editor.item import Item
 from backpack_editor.item_catalog import ItemCatalog
 from backpack_editor.item_loader import ItemTemplate
 from backpack_editor.save_load import save_grid, load_grid
-from backpack_editor.validation import (
-    parse_color_string,
-    parse_tags_string,
-    parse_shape_string,
-)
-from backpack_editor.component import (
-    DamageComponent,
-    HealComponent,
-    TriggerComponent,
-    BuffComponent,
-    component_registry,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +99,13 @@ class Editor:
         self._build_file_buttons()
 
         # --- Property panel (below status bar) ---
-        self._build_property_panel()
+        self._prop_panel = PropertyPanel(
+            self.ui_manager,
+            on_rename=self._on_prop_rename,
+            on_shape_changed=self._on_prop_shape_changed,
+            on_save_yaml=self._do_save_item_yaml,
+            on_status=self._on_prop_status,
+        )
 
         # Show load errors in status bar (if any)
         if self._catalog.error_count:
@@ -202,320 +192,77 @@ class Editor:
         )
 
     # -----------------------------------------------------------------
-    #  Property panel (below status bar)
+    #  Property-panel callbacks
     # -----------------------------------------------------------------
 
-    def _build_property_panel(self) -> None:
-        """Create the property inspector widgets (initially hidden)."""
-        x = PROP_PANEL_X
-        y = PROP_PANEL_Y
-        w = PROP_PANEL_WIDTH
-        lbl_w = PROP_LABEL_WIDTH
-        entry_w = w - lbl_w - 4 - 80  # leave room for Apply button
-        btn_w = 72
-
-        # Section title
-        self._prop_title = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
-            text="Properties",
-            manager=self.ui_manager,
-        )
-        y += PROP_ROW_HEIGHT + 4
-
-        # --- Name row: label + entry + Apply ---
-        self._prop_name_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
-            text="Name:",
-            manager=self.ui_manager,
-        )
-        entry_x = x + lbl_w + 4
-        self._prop_name_entry = pygame_gui.elements.UITextEntryLine(
-            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
-            manager=self.ui_manager,
-        )
-        btn_x = entry_x + entry_w + 4
-        self._btn_apply_name = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
-            text="Apply",
-            manager=self.ui_manager,
-        )
-        y += PROP_ROW_HEIGHT + 4
-
-        # --- Color row: label + entry + Apply ---
-        self._prop_color_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
-            text="Color:",
-            manager=self.ui_manager,
-        )
-        self._prop_color_entry = pygame_gui.elements.UITextEntryLine(
-            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
-            manager=self.ui_manager,
-        )
-        self._btn_apply_color = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
-            text="Apply",
-            manager=self.ui_manager,
-        )
-        y += PROP_ROW_HEIGHT + 4
-
-        # --- Tags row: label + entry + Apply ---
-        self._tag_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
-            text="Tags:",
-            manager=self.ui_manager,
-        )
-        self._tag_entry = pygame_gui.elements.UITextEntryLine(
-            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
-            manager=self.ui_manager,
-        )
-        self._btn_apply_tags = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
-            text="Apply",
-            manager=self.ui_manager,
-        )
-        y += PROP_ROW_HEIGHT + 4
-
-        # --- Shape row: label + entry + Apply ---
-        self._prop_shape_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, lbl_w, PROP_ROW_HEIGHT),
-            text="Shape:",
-            manager=self.ui_manager,
-        )
-        self._prop_shape_entry = pygame_gui.elements.UITextEntryLine(
-            relative_rect=pygame.Rect(entry_x, y, entry_w, PROP_ROW_HEIGHT),
-            manager=self.ui_manager,
-        )
-        self._btn_apply_shape = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(btn_x, y, btn_w, PROP_ROW_HEIGHT),
-            text="Apply",
-            manager=self.ui_manager,
-        )
-        y += PROP_ROW_HEIGHT + COMP_LIST_Y_OFFSET - 4
-
-        # --- Components section ---
-        self._comp_header = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, w - 90, COMP_ROW_HEIGHT),
-            text="Components:",
-            manager=self.ui_manager,
-        )
-        self._btn_add_comp = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(x + w - 86, y, 86, COMP_ROW_HEIGHT),
-            text="+ Add",
-            manager=self.ui_manager,
-        )
-        y += COMP_ROW_HEIGHT + 2
-
-        # Pre-allocate a pool of labels + delete buttons for component summaries
-        self._MAX_COMP_LABELS = 6
-        self._comp_labels: list[pygame_gui.elements.UILabel] = []
-        self._comp_del_btns: list[pygame_gui.elements.UIButton] = []
-        for _ in range(self._MAX_COMP_LABELS):
-            lbl = pygame_gui.elements.UILabel(
-                relative_rect=pygame.Rect(x + 12, y, w - 56, COMP_ROW_HEIGHT),
-                text="",
-                manager=self.ui_manager,
-            )
-            del_btn = pygame_gui.elements.UIButton(
-                relative_rect=pygame.Rect(x + w - 40, y, 40, COMP_ROW_HEIGHT),
-                text="Del",
-                manager=self.ui_manager,
-            )
-            self._comp_labels.append(lbl)
-            self._comp_del_btns.append(del_btn)
-            y += COMP_ROW_HEIGHT + 2
-
-        # --- Save YAML button ---
-        y += 4
-        self._btn_save_yaml = pygame_gui.elements.UIButton(
-            relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
-            text="Save Item YAML",
-            manager=self.ui_manager,
-        )
-
-        # --- Validation error label ---
-        y += PROP_ROW_HEIGHT + 4
-        self._error_label = pygame_gui.elements.UILabel(
-            relative_rect=pygame.Rect(x, y, w, PROP_ROW_HEIGHT),
-            text="",
-            manager=self.ui_manager,
-        )
-
-        # Start with the panel hidden
-        self._set_property_panel_visible(False)
-
-    def _set_property_panel_visible(self, visible: bool) -> None:
-        """Show or hide every widget in the property panel."""
-        for widget in (
-            self._prop_title,
-            self._prop_name_label,
-            self._prop_name_entry,
-            self._btn_apply_name,
-            self._prop_color_label,
-            self._prop_color_entry,
-            self._btn_apply_color,
-            self._tag_label,
-            self._tag_entry,
-            self._btn_apply_tags,
-            self._prop_shape_label,
-            self._prop_shape_entry,
-            self._btn_apply_shape,
-            self._comp_header,
-            self._btn_add_comp,
-            self._btn_save_yaml,
-            self._error_label,
-        ):
-            if visible:
-                widget.show()
-            else:
-                widget.hide()
-
-        for i in range(self._MAX_COMP_LABELS):
-            if not visible:
-                self._comp_labels[i].hide()
-                self._comp_del_btns[i].hide()
-
-        if not visible:
-            self._error_label.set_text("")
-
-    def _select_placed_item(self, placed: PlacedItem | None) -> None:
-        """
-        Select a placed item for inspection, or deselect (None).
-        """
-        self._selected_placed = placed
-        if placed is not None:
-            item = placed.item
-            self._prop_name_entry.set_text(item.name)
-            self._prop_color_entry.set_text(
-                f"{item.color[0]}, {item.color[1]}, {item.color[2]}"
-            )
-            if item.tags:
-                self._tag_entry.set_text(", ".join(sorted(item.tags)))
-            else:
-                self._tag_entry.set_text("")
-            # Shape: display base offsets
-            shape_str = "  ".join(
-                f"{r},{c}" for r, c in item._base_offsets
-            )
-            self._prop_shape_entry.set_text(shape_str)
-            self._set_property_panel_visible(True)
-            self._populate_comp_labels(item.components)
-            self._error_label.set_text("")
-        else:
-            self._set_property_panel_visible(False)
-
-    def _populate_comp_labels(self, components: list) -> None:
-        """Fill the component label pool with summary strings."""
-        for i in range(self._MAX_COMP_LABELS):
-            lbl = self._comp_labels[i]
-            btn = self._comp_del_btns[i]
-            if i < len(components):
-                lbl.set_text(f"\u2022 {components[i].summary()}")
-                lbl.show()
-                btn.show()
-            else:
-                lbl.set_text("")
-                lbl.hide()
-                btn.hide()
-
-    def _apply_rename(self) -> None:
-        """Read the name entry and apply it to the selected item."""
+    def _on_prop_rename(self, new_name: str) -> tuple[bool, str]:
+        """Called by PropertyPanel when the user applies a name change."""
         if self._selected_placed is None:
-            return
-        new_name = self._prop_name_entry.get_text().strip()
-        if not new_name:
-            self._show_error("Name must not be empty")
-            return
+            return (False, "No item selected")
         try:
             self.grid.rename_item(self._selected_placed, new_name)
-            self._show_success(f'Renamed to "{new_name}"')
+            return (True, f'Renamed to "{new_name}"')
         except ValueError as exc:
-            self._show_error(str(exc))
+            return (False, str(exc))
 
-    # -----------------------------------------------------------------
-    #  Apply editable fields
-    # -----------------------------------------------------------------
+    def _on_prop_shape_changed(
+        self, new_offsets: list[tuple[int, int]],
+    ) -> tuple[bool, str]:
+        """
+        Called by PropertyPanel when the user applies a shape change.
 
-    def _apply_color(self) -> None:
-        """Read the color entry and apply it to the selected item."""
+        Handles the grid remove → rebuild → re-place logic.
+        """
         if self._selected_placed is None:
-            return
-        color = parse_color_string(self._prop_color_entry.get_text())
-        if color is None:
-            self._show_error("Invalid color. Use format: R, G, B (0-255)")
-            return
-        self._selected_placed.item.color = color
-        self._show_success(f"Color set to {color}")
-
-    def _apply_tags(self) -> None:
-        """Read the tags entry and apply to the selected item."""
-        if self._selected_placed is None:
-            return
-        text = self._tag_entry.get_text()
-        new_tags = parse_tags_string(text)
-        self._selected_placed.item.tags = new_tags
-        self._show_success(f"Tags: {sorted(new_tags) if new_tags else '(none)'}")
-
-    def _apply_shape(self) -> None:
-        """Read the shape entry and rebuild the item's offsets."""
-        if self._selected_placed is None:
-            return
-        text = self._prop_shape_entry.get_text()
-        offsets = parse_shape_string(text)
-        if offsets is None:
-            self._show_error("Invalid shape. Use: 0,0  1,0  2,0  2,1")
-            return
-        if (0, 0) not in offsets:
-            self._show_error("Shape must contain the anchor 0,0")
-            return
+            return (False, "No item selected")
 
         item = self._selected_placed.item
         anchor_r = self._selected_placed.anchor_row
         anchor_c = self._selected_placed.anchor_col
 
-        # Remove old placement, rebuild item with new shape, re-place
         self.grid.remove_item(self._selected_placed)
-        item._base_offsets = sorted(set(offsets))
+        item._base_offsets = sorted(set(new_offsets))
         item._rotated_cache = {0: list(item._base_offsets)}
         item._rotation = 0
 
         if self.grid.can_place(item, anchor_r, anchor_c):
             placed = self.grid.place_item(item, anchor_r, anchor_c)
             self._selected_placed = placed
-            self._show_success("Shape updated")
-            self._select_placed_item(placed)
-        else:
-            # Can't fit: try to place at 0,0
-            if self.grid.can_place(item, 0, 0):
-                placed = self.grid.place_item(item, 0, 0)
-                self._selected_placed = placed
-                self._show_error("Shape updated (relocated to 0,0)")
-                self._select_placed_item(placed)
-            else:
-                self._show_error("New shape doesn't fit on the grid")
-                # Re-add old item back
-                self.grid.place_item(item, anchor_r, anchor_c)
+            self._prop_panel.select_item(placed.item)
+            return (True, "Shape updated")
 
-    def _add_component(self) -> None:
-        """Add a default DamageComponent to the selected item."""
-        if self._selected_placed is None:
-            return
-        item = self._selected_placed.item
-        if len(item.components) >= self._MAX_COMP_LABELS:
-            self._show_error(f"Max {self._MAX_COMP_LABELS} components reached")
-            return
-        item.components.append(DamageComponent(amount=1))
-        self._populate_comp_labels(item.components)
-        self._show_success("Added Damage +1 component")
+        if self.grid.can_place(item, 0, 0):
+            placed = self.grid.place_item(item, 0, 0)
+            self._selected_placed = placed
+            self._prop_panel.select_item(placed.item)
+            return (False, "Shape updated (relocated to 0,0)")
 
-    def _delete_component(self, index: int) -> None:
-        """Delete the component at *index* from the selected item."""
-        if self._selected_placed is None:
-            return
-        item = self._selected_placed.item
-        if 0 <= index < len(item.components):
-            removed = item.components.pop(index)
-            self._populate_comp_labels(item.components)
-            self._show_success(f"Removed: {removed.summary()}")
+        # Can't fit anywhere — restore old placement
+        self.grid.place_item(item, anchor_r, anchor_c)
+        return (False, "New shape doesn't fit on the grid")
+
+    def _on_prop_status(self, msg: str, is_error: bool) -> None:
+        """Called by PropertyPanel to relay messages to the status bar."""
+        self._status_label.set_text(msg)
+
+    def _select_placed_item(self, placed: PlacedItem | None) -> None:
+        """Select a placed item for inspection, or deselect (None)."""
+        self._selected_placed = placed
+        self._prop_panel.select_item(
+            placed.item if placed is not None else None
+        )
+
+    # -----------------------------------------------------------------
+    #  Status helpers (used by new/delete/save that live in Editor)
+    # -----------------------------------------------------------------
+
+    def _show_error(self, msg: str) -> None:
+        """Show an error message via property panel + status bar."""
+        self._prop_panel.show_error(msg)
+
+    def _show_success(self, msg: str) -> None:
+        """Show a success message via property panel + status bar."""
+        self._prop_panel.show_success(msg)
 
     # -----------------------------------------------------------------
     #  New / Delete item
@@ -614,32 +361,6 @@ class Editor:
             self._show_error(result.message)
 
     # -----------------------------------------------------------------
-    #  Validation helpers
-    # -----------------------------------------------------------------
-
-    def _show_error(self, msg: str) -> None:
-        """Show an error message in both the error label and status bar."""
-        self._error_label.set_text(msg)
-        self._status_label.set_text(msg)
-
-    def _show_success(self, msg: str) -> None:
-        """Show a success message; clear the error label."""
-        self._error_label.set_text("")
-        self._status_label.set_text(msg)
-
-    def _validate_before_save(self) -> bool:
-        """
-        Run validation on the selected item before saving.
-
-        Returns True if validation passes, False otherwise.
-        Delegates to ItemCatalog.save_item() for the actual validation
-        logic; this method is kept for the property-panel "Save YAML"
-        button flow.
-        """
-        # Validation is now done inside _do_save_item_yaml via catalog.
-        return self._selected_placed is not None
-
-    # -----------------------------------------------------------------
     #  Save selected item to YAML
     # -----------------------------------------------------------------
 
@@ -728,14 +449,7 @@ class Editor:
             elif event.type == pygame_gui.UI_BUTTON_PRESSED:
                 self._on_ui_button(event)
             elif event.type == pygame_gui.UI_TEXT_ENTRY_FINISHED:
-                if event.ui_element is self._prop_name_entry:
-                    self._apply_rename()
-                elif event.ui_element is self._prop_color_entry:
-                    self._apply_color()
-                elif event.ui_element is self._tag_entry:
-                    self._apply_tags()
-                elif event.ui_element is self._prop_shape_entry:
-                    self._apply_shape()
+                self._prop_panel.handle_text_entry_finished(event.ui_element)
 
             self.ui_manager.process_events(event)
 
@@ -744,13 +458,7 @@ class Editor:
     def _on_key_down(self, event: pygame.event.Event) -> None:
         """Handle keyboard shortcuts."""
         # Skip shortcuts when any text entry is focused
-        text_entries = [
-            self._prop_name_entry,
-            self._prop_color_entry,
-            self._tag_entry,
-            self._prop_shape_entry,
-        ]
-        if any(e.is_focused for e in text_entries):
+        if any(e.is_focused for e in self._prop_panel.text_entries):
             return
 
         mods = pygame.key.get_mods()
@@ -789,30 +497,8 @@ class Editor:
             return
 
         # --- Property panel buttons ---
-        if event.ui_element is self._btn_apply_name:
-            self._apply_rename()
+        if self._prop_panel.handle_button_event(event.ui_element):
             return
-        if event.ui_element is self._btn_apply_color:
-            self._apply_color()
-            return
-        if event.ui_element is self._btn_apply_tags:
-            self._apply_tags()
-            return
-        if event.ui_element is self._btn_apply_shape:
-            self._apply_shape()
-            return
-        if event.ui_element is self._btn_add_comp:
-            self._add_component()
-            return
-        if event.ui_element is self._btn_save_yaml:
-            self._do_save_item_yaml()
-            return
-
-        # Component delete buttons
-        for i, del_btn in enumerate(self._comp_del_btns):
-            if event.ui_element is del_btn:
-                self._delete_component(i)
-                return
 
         # --- Item management buttons ---
         if event.ui_element is self._btn_new_blank:
@@ -986,14 +672,6 @@ class Editor:
         self._item_list_panel.draw_previews(self.screen)
 
         # Draw color swatch next to the color entry if an item is selected
-        if self._selected_placed is not None:
-            color = self._selected_placed.item.color
-            swatch_rect = pygame.Rect(
-                self._prop_color_label.relative_rect.x - 24,
-                self._prop_color_label.relative_rect.y + 4,
-                20, 20,
-            )
-            self.screen.fill(color, swatch_rect)
-            pygame.draw.rect(self.screen, (255, 255, 255), swatch_rect, 1)
+        self._prop_panel.draw_swatch(self.screen)
 
         pygame.display.flip()
